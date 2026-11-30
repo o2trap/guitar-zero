@@ -8,6 +8,7 @@
  * Usage:
  *   node scripts/eval-chords.mjs                       # synthetic suite, baseline vs new
  *   node scripts/eval-chords.mjs --ablate              # + one row per pipeline component switched off
+ *   node scripts/eval-chords.mjs --holdout             # held-out seeds / tunings / tempi (generalisation check)
  *   node scripts/eval-chords.mjs --only piano-rock     # cases whose id contains the text
  *   node scripts/eval-chords.mjs --configs new         # only some configs (baseline,new,...)
  *   node scripts/eval-chords.mjs --write-wav           # also write the synthetic mixes to eval-local/
@@ -41,6 +42,7 @@ const option = (name) => {
 };
 
 const ablate = flag('--ablate');
+const holdout = flag('--holdout');
 const writeWav = flag('--write-wav');
 const verbose = flag('--verbose');
 const only = option('--only');
@@ -71,7 +73,7 @@ try {
     { name: 'baseline', opts: { engine: 'legacy' } },
     { name: 'new', opts: {} },
   ];
-  if (ablate) configs.push(...(analyzer.ABLATIONS ?? []).map((a) => ({ name: a.name, opts: a.options })));
+  if (ablate) configs.push(...synth.EVAL_ABLATIONS.map((a) => ({ name: a.name, opts: a.options })));
   const active = configFilter ? configs.filter((c) => configFilter.split(',').includes(c.name)) : configs;
 
   // Items: { id, samples, sampleRate, truth, detuned }
@@ -88,7 +90,7 @@ try {
       items.push({ id: basename(audioPath), samples: dec.samples, sampleRate: dec.sampleRate, truth, group: 'local' });
     }
   } else {
-    const cases = synth.EVAL_SUITE.filter((c) => !only || c.id.includes(only));
+    const cases = (holdout ? synth.HOLDOUT_SUITE : synth.EVAL_SUITE).filter((c) => !only || c.id.includes(only));
     if (writeWav) mkdirSync(resolve(root, 'eval-local'), { recursive: true });
     for (const c of cases) {
       const t = performance.now();
@@ -98,7 +100,7 @@ try {
         writeFileSync(resolve(root, 'eval-local', `${c.id}.wav`), wav.encodeWav16(r.samples, r.sampleRate));
         writeFileSync(resolve(root, 'eval-local', `${c.id}.lab`), r.truth.map((s) => `${s.start.toFixed(3)}\t${s.end.toFixed(3)}\t${s.label}`).join('\n') + '\n');
       }
-      items.push({ id: c.id, samples: r.samples, sampleRate: r.sampleRate, truth: r.truth, group: c.variant.detuneCents === 0 ? 'in-tune' : 'detuned' });
+      items.push({ id: c.id, samples: r.samples, sampleRate: r.sampleRate, truth: r.truth, group: c.variant.mix === 'dense' ? 'dense' : 'clean' });
     }
   }
 

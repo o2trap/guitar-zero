@@ -21,6 +21,7 @@
  */
 import { midiToHz, rng } from './testSynth';
 import type { LabeledSegment } from './evalMetrics';
+import type { AnalyzeOptions } from './essentiaAnalyzer';
 
 export type Style = 'pop' | 'pianoRock' | 'ballad' | 'blues' | 'rock';
 
@@ -40,6 +41,12 @@ export interface EvalVariant {
   seed: number;
   /** Multiplies the song's bpm. Default 1. */
   tempoFactor?: number;
+  /**
+   * 'dense' = a harder, more commercial-sounding mix: louder lead vocal plus a backing-vocal
+   * harmony line, louder drums, quieter bass, more reverb, distorted guitar and a saturated master
+   * bus (intermodulation products). Default 'clean'.
+   */
+  mix?: 'clean' | 'dense';
 }
 
 export interface EvalCase {
@@ -581,14 +588,35 @@ export function renderEvalCase(c: EvalCase, sampleRate = 44100): RenderedSong {
     });
   }
   renderVocal(vox, sr, notes, det, rand);
+  const dense = variant.mix === 'dense';
+  if (dense) {
+    // Backing vocal: a diatonic third above the lead (often a non-chord tone), every other bar.
+    const harmony = notes
+      .filter((nt) => Math.floor((nt.t0 - lead) / beat / 4) % 2 === 1)
+      .map((nt) => ({ ...nt, midi: stepScale(stepScale(nt.midi, 1), 1) }));
+    const bv = new Float32Array(n);
+    renderVocal(bv, sr, harmony, det, rand);
+    for (let i = 0; i < n; i++) vox[i] += 0.55 * bv[i];
+    // Overdriven guitar.
+    for (let i = 0; i < n; i++) gtr[i] = 0.35 * Math.tanh(6 * gtr[i]);
+  }
 
   /* Mix */
   const mix = new Float32Array(n);
-  const level = { keys: spec.style === 'rock' ? 0.6 : 1.0, gtr: 1.0, bass: 0.9, drums: 0.8, vox: 1.0 };
+  const level = dense
+    ? { keys: spec.style === 'rock' ? 0.5 : 0.9, gtr: 1.0, bass: 0.55, drums: 1.15, vox: 1.6 }
+    : { keys: spec.style === 'rock' ? 0.6 : 1.0, gtr: 1.0, bass: 0.9, drums: 0.8, vox: 1.0 };
   for (let i = 0; i < n; i++) {
     mix[i] = level.keys * keys[i] + level.gtr * gtr[i] + level.bass * bass[i] + level.drums * drums[i] + level.vox * vox[i];
   }
-  reverb(mix, sr, 0.25);
+  reverb(mix, sr, dense ? 0.4 : 0.25);
+  if (dense) {
+    // Master-bus saturation ("loud" mastering).
+    let pk = 0;
+    for (let i = 0; i < n; i++) pk = Math.max(pk, Math.abs(mix[i]));
+    const drive = pk > 0 ? 2.5 / pk : 1;
+    for (let i = 0; i < n; i++) mix[i] = Math.tanh(drive * mix[i]);
+  }
   let peak = 0;
   for (let i = 0; i < n; i++) {
     mix[i] += 0.002 * (rand() * 2 - 1);
@@ -682,14 +710,44 @@ export const EVAL_SONGS: EvalSongSpec[] = [
 
 export const EVAL_VARIANTS: EvalVariant[] = [
   { detuneCents: 0, seed: 1 },
-  { detuneCents: -35, seed: 2, tempoFactor: 1.03 },
+  { detuneCents: -35, seed: 2, tempoFactor: 1.03, mix: 'dense' },
   { detuneCents: 20, seed: 3, tempoFactor: 0.97 },
+  { detuneCents: -15, seed: 4, tempoFactor: 1.08, mix: 'dense' },
 ];
 
-export const EVAL_SUITE: EvalCase[] = EVAL_SONGS.flatMap((spec) =>
-  EVAL_VARIANTS.map((variant) => ({
-    id: `${spec.id}@${variant.detuneCents >= 0 ? '+' : ''}${variant.detuneCents}c`,
-    spec,
-    variant,
-  })),
-);
+/** Different seeds / tunings / tempi, for checking that tuning on EVAL_VARIANTS generalises. */
+export const HOLDOUT_VARIANTS: EvalVariant[] = [
+  { detuneCents: -20, seed: 11, tempoFactor: 1.06 },
+  { detuneCents: 35, seed: 12, tempoFactor: 0.94, mix: 'dense' },
+  { detuneCents: -45, seed: 13 },
+  { detuneCents: 10, seed: 14, tempoFactor: 0.9, mix: 'dense' },
+];
+
+function suite(variants: EvalVariant[]): EvalCase[] {
+  return EVAL_SONGS.flatMap((spec) =>
+    variants.map((variant) => ({
+      id: `${spec.id}@${variant.detuneCents >= 0 ? '+' : ''}${variant.detuneCents}c${variant.mix === 'dense' ? '-dense' : ''}`,
+      spec,
+      variant,
+    })),
+  );
+}
+
+export const EVAL_SUITE: EvalCase[] = suite(EVAL_VARIANTS);
+export const HOLDOUT_SUITE: EvalCase[] = suite(HOLDOUT_VARIANTS);
+
+/** One pipeline component switched off per entry (`scripts/eval-chords.mjs --ablate`). */
+export const EVAL_ABLATIONS: Array<{ name: string; options: AnalyzeOptions }> = [
+  { name: '-tuning', options: { chroma: { tuning: false } } },
+  { name: '-hpss', options: { chroma: { hpss: false } } },
+  { name: '-nnls', options: { chroma: { nnls: false } } },
+  { name: '+whitening', options: { chroma: { whitening: 1 } } },
+  { name: 'hpcp-chroma', options: { chroma: { source: 'hpcp' } } },
+  { name: '-beat-sync', options: { beatSync: false } },
+  { name: '-bass', options: { chordModel: { bassWeight: 0 } } },
+  { name: '-harm-decay', options: { chordModel: { harmonicDecay: 0 } } },
+  { name: '-salience-N', options: { chordModel: { lowSalienceBonus: 0 } } },
+  { name: '-key-prior', options: { key: 'none' } },
+  { name: '-viterbi', options: { chordModel: { viterbi: false } } },
+  { name: 'majmin-vocab', options: { chordModel: { vocabulary: 'majmin' } } },
+];
