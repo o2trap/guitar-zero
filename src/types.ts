@@ -4,7 +4,10 @@
  * never wall-clock time.
  */
 
-/** Chord label as produced by analysis: root (sharps only) + optional quality, e.g. "C", "F#m", "A#". "N" = no chord. */
+/**
+ * Chord label as produced by analysis: root (sharps only) + quality suffix "" | "m" | "7" | "maj7" | "m7",
+ * e.g. "C", "F#m", "A#7", "Cmaj7", "Dm7" (7th labels since ANALYSIS_VERSION 2). "N" = no chord.
+ */
 export type ChordLabel = string;
 
 export interface ChordEvent {

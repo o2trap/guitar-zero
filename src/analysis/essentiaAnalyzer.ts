@@ -3,40 +3,79 @@
  * the WASM module and mono samples; get a `Chart`. Runs unchanged in Node (tests) and in the
  * analysis Web Worker.
  *
- * Pipeline (44.1 kHz mono):
+ * Pipeline (44.1 kHz mono), default 'hmm' engine (ANALYSIS_VERSION 2, Chordino-like):
  *  1. Resample to 44100 Hz if needed (windowed sinc).
  *  2. Beats: RhythmExtractor2013 (multifeature), run on <=120 s chunks with 10 s overlap and
  *     stitched, so WASM heap stays bounded for long songs (the Emscripten heap never shrinks).
- *  3. Chroma: 4096-sample frames, hop 2048, centred on i*hop (like FrameGenerator); framing is
- *     done in JS so the whole song is never copied into WASM at once. Blackman-Harris 62 window ->
- *     Spectrum -> SpectralPeaks -> 12-bin HPCP. Every WASM vector is deleted after use.
- *  4. Chords: ChordsDetection over the HPCP sequence (0.75 s averaging window) -> one major/minor
- *     triad label per frame (flat names such as "Bb" normalised to sharps). Frames quieter than -40 dB relative to the loud parts (or -60 dBFS
- *     absolute) are relabelled "N".
- *  5. Segments: merge runs, absorb blips < 0.35 s, re-place each chord->chord boundary using the
- *     unsmoothed per-frame chroma (see refine.ts; undoes the window's smearing), and snap boundaries to the nearest beat (within
- *     min(0.25 s, 35% of a beat)) when beat confidence is decent.
- *  6. Levels: beginner / advanced / pro chord lists + strum targets (see difficulty.ts).
- *     `analyzeRaw` stops before this step (used by the YouTube quick scan, which maps times first).
+ *  3. Chroma (chroma.ts): 16384-sample Hann frames, hop 4096, framed in JS (the song is never copied
+ *     into WASM at once; every vector is deleted) -> essentia Spectrum -> log-frequency spectrum ->
+ *     harmonic/percussive separation -> global tuning estimate + correction -> NNLS note
+ *     transcription -> 12-bin treble and bass chroma.
+ *  4. Frames (beatSync.ts): median chroma per beat when beat confidence >= 0.3, else per 0.25 song
+ *     seconds. Frames quieter than -40 dB relative to the loud parts (or -60 dBFS) are silent.
+ *  5. Decoding (chordModel.ts): key estimate (essentia Key on the mean chroma, refined from a first
+ *     decoding pass), then Viterbi over N + 12 x {maj, min, 7, maj7, m7} with templates, bass-root
+ *     evidence, a low-salience "N" model, strong self-transitions and a mild key prior.
+ *  6. Segments: merge runs, absorb blips < 0.35 s (boundaries are already on beats).
+ *  7. Levels: beginner / advanced / pro chord lists + strum targets (see difficulty.ts; beginner
+ *     reduces 7ths to triads). `analyzeRaw` stops before this step (used by the YouTube quick scan,
+ *     which maps times first); `includeScores` adds the per-frame chord log-likelihoods.
+ *
+ * The 'legacy' engine (ANALYSIS_VERSION 1 behaviour, kept for comparison in scripts/eval-chords.mjs)
+ * replaces 3-6 by: 4096-sample HPCP frames -> ChordsDetection (0.75 s window, maj/min) -> refine
+ * boundaries with unsmoothed chroma (refine.ts) -> snap to beats.
  *
  * Time-scaled input (`timeScale`, e.g. 2 for audio captured at 2x speed with pitch preserved):
- * every duration threshold (chord window, minimum chord length, refine radius, snap cap) is
- * interpreted in SONG seconds, i.e. divided by `timeScale` in audio seconds, and beat tracking runs
- * on the audio slowed back to 1x by resampling (pitch drops, which onset-based beat tracking does
- * not mind, and the tempo is back inside RhythmExtractor2013's 40-208 bpm range). Output times are
- * still in AUDIO seconds of the input; the caller maps them to song time.
- *
- * Why frame-based ChordsDetection + snapping rather than ChordsDetectionBeats: ChordsDetectionBeats
- * forces every boundary onto a tracked beat and degrades badly when beat tracking is off (rubato,
- * no drums, half/double tempo). Frame-level detection stays correct in those cases, and snapping
- * still gives on-beat boundaries when the tracker is confident.
+ * every duration threshold (fallback frame length, HPSS radius, chord-length prior, minimum chord
+ * length; legacy: chord window, refine radius, snap cap) is interpreted in SONG seconds, i.e.
+ * divided by `timeScale` in audio seconds, and beat tracking runs on the audio slowed back to 1x by
+ * resampling (pitch drops, which onset-based beat tracking does not mind, and the tempo is back
+ * inside RhythmExtractor2013's 40-208 bpm range). Output times are still in AUDIO seconds of the
+ * input; the caller maps them to song time.
  */
 import type { AnalysisProgress, BeatInfo, Chart, ChordEvent, ChordLabel } from '../types';
 import type { EssentiaInstance, EssentiaWASMModule, VectorFloat } from './essentiaTypes';
 import { resample } from './resample';
 import { buildAllLevels } from './difficulty';
 import { refineBoundaries } from './refine';
-import { NO_CHORD, framesToEvents, medianInterval } from './segments';
+import { NO_CHORD, absorbShort, framesToEvents, medianInterval, normalizeEvents } from './segments';
+import { computeChroma, type ChromaOptions } from './chroma';
+import { aggregate, beatGrid, fixedGrid } from './beatSync';
+import {
+  decodeChords,
+  emissionLogLik,
+  keyFromChords,
+  keyFromProfile,
+  keyNameToPc,
+  type ChordModelOptions,
+  type Key,
+} from './chordModel';
+
+export type { Key } from './chordModel';
+
+/**
+ * Per-frame chord evidence (only with `includeScores`, hmm engine), for external decoders such as
+ * aligning a pasted chord sheet to the audio with a constrained Viterbi.
+ */
+export interface ChordScores {
+  /**
+   * The decoding frames (beats, or beat halves, or 0.25 song-second steps without a usable beat
+   * grid), in the SAME time base as `RawAnalysis.chords` / `beat`: seconds of the input audio
+   * (map them like the chords when `timeScale` != 1). Contiguous, covering [0, duration].
+   */
+  frames: Array<{ start: number; end: number }>;
+  /** Labels, app naming; `vocab[0]` is "N". */
+  vocab: ChordLabel[];
+  /**
+   * Emission log-likelihoods, frames x vocab, row-major (`logLik[f * vocab.length + v]`), exactly as
+   * the HMM uses them but WITHOUT the key prior. Silent frames: 0 for "N", -50 for chords.
+   */
+  logLik: Float32Array;
+  /** Key used for the prior (null if none could be estimated). */
+  key: Key | null;
+  /** Song seconds per audio second the frames were analysed with (the `timeScale` option). */
+  timeScale: number;
+}
 
 /** Analysis output before levels are built (times in seconds of the analysed audio). */
 export interface RawAnalysis {
@@ -45,9 +84,15 @@ export interface RawAnalysis {
   /** Length of the analysed audio in seconds. */
   duration: number;
   version: number;
+  /** Present only when requested with `includeScores: true` (hmm engine). */
+  scores?: ChordScores;
 }
 
-export const ANALYSIS_VERSION = 1;
+/**
+ * Bump to invalidate cached analyses. 2: NNLS-style chroma + beat-synchronous HMM decoding with a
+ * 7th-chord vocabulary ("7", "maj7", "m7" labels may now appear).
+ */
+export const ANALYSIS_VERSION = 2;
 export const ANALYSIS_SAMPLE_RATE = 44100;
 
 const FRAME_SIZE = 4096;
@@ -76,6 +121,15 @@ export const SNAP_MIN_CONFIDENCE = 0.3;
 /** Fallback tempo when beat tracking fails (beats are then synthetic and confidence is 0). */
 const FALLBACK_BPM = 120;
 
+/** hmm engine: chroma hop (samples at 44.1 kHz). */
+const CHROMA_HOP = 4096;
+/** hmm engine: decode on the beat grid when normalised beat confidence is at least this. */
+export const BEAT_SYNC_MIN_CONFIDENCE = 0.3;
+/** hmm engine: frame length (song seconds) when the beat grid is not used. */
+const FALLBACK_STEP_SECONDS = 0.25;
+/** hmm engine: harmonic/percussive separation time radius (song seconds). */
+const HPSS_SECONDS = 0.4;
+
 /** Silence gate: frames below max(ABS, REL * p95(frame RMS)) are "N". */
 const SILENCE_ABS_RMS = 1e-3; // -60 dBFS
 const SILENCE_REL_RMS = 0.01; // -40 dB below loud frames
@@ -98,6 +152,31 @@ export interface AnalyzeOptions {
    * thresholds are interpreted in song time; output times stay in audio seconds. Default 1.
    */
   timeScale?: number;
+  /**
+   * Chord engine. 'hmm' (default, ANALYSIS_VERSION 2): tuned NNLS-style treble/bass chroma with
+   * harmonic/percussive separation, beat-synchronous frames and Viterbi decoding over
+   * {maj, min, 7, maj7, m7, N} with a key prior. 'legacy': ANALYSIS_VERSION 1 pipeline (HPCP +
+   * ChordsDetection, maj/min only); `chordWindowSeconds`, `refineBoundaries` and `snapToBeats` only
+   * apply to it.
+   */
+  engine?: 'hmm' | 'legacy';
+  /** hmm engine experiment knobs (evaluation / ablation). `source: 'hpcp'` swaps the chroma front end. */
+  chroma?: Omit<ChromaOptions, 'hpssSeconds'> & { source?: 'nnls' | 'hpcp' };
+  /** hmm engine: chord model overrides (see chordModel.ts DEFAULT_CHORD_MODEL). */
+  chordModel?: Partial<ChordModelOptions>;
+  /** hmm engine: aggregate chroma per beat when beat confidence allows. Default true. */
+  beatSync?: boolean;
+  /** hmm engine: frames per beat on the beat grid. Default 1. */
+  beatSubdivisions?: number;
+  /** hmm engine: per-frame aggregation. Default 'median'. */
+  aggregation?: 'median' | 'mean';
+  /**
+   * hmm engine: key estimate for the prior. 'chords' (default): essentia Key on the mean chroma,
+   * then re-estimated from a first decoding pass. 'essentia' / 'profile': chroma only. 'none': no prior.
+   */
+  key?: 'chords' | 'essentia' | 'profile' | 'none';
+  /** Also return per-frame emission scores (`RawAnalysis.scores`; hmm engine only). Default false. */
+  includeScores?: boolean;
 }
 
 /**
@@ -132,7 +211,9 @@ export function analyzeRaw(
 ): RawAnalysis {
   const raw = analyzeRawInternal(essentia, EssentiaWASM, samples, sampleRate, onProgress, options);
   raw.report('done', 1);
-  return { chords: raw.chords, beat: raw.beat, duration: raw.duration, version: ANALYSIS_VERSION };
+  const out: RawAnalysis = { chords: raw.chords, beat: raw.beat, duration: raw.duration, version: ANALYSIS_VERSION };
+  if (options.includeScores && raw.scores) out.scores = raw.scores;
+  return out;
 }
 
 function analyzeRawInternal(
@@ -166,6 +247,26 @@ function analyzeRawInternal(
     detectBeats(essentia, beatInput, (f) => report('beats', f)),
     timeScale,
   );
+  if (options.engine === 'legacy') {
+    const chords = legacyChords(essentia, EssentiaWASM, x, beat, duration, timeScale, options, report);
+    return { chords, beat, duration, version: ANALYSIS_VERSION, report };
+  }
+  const { chords, scores } = hmmChords(essentia, x, beat, duration, timeScale, options, report);
+  return { chords, beat, duration, version: ANALYSIS_VERSION, report, scores };
+}
+
+
+/** ANALYSIS_VERSION 1 chord pipeline (HPCP + ChordsDetection + refine + snap), kept for comparison. */
+function legacyChords(
+  essentia: EssentiaInstance,
+  EssentiaWASM: EssentiaWASMModule,
+  x: Float32Array,
+  beat: BeatInfo,
+  duration: number,
+  timeScale: number,
+  options: AnalyzeOptions,
+  report: (stage: AnalysisProgress['stage'], f: number) => void,
+): ChordEvent[] {
   const { labels, strengths, hpcp } = detectChordFrames(
     essentia,
     EssentiaWASM,
@@ -177,7 +278,7 @@ function analyzeRawInternal(
   const hop = HOP_SIZE / ANALYSIS_SAMPLE_RATE;
   const snap = (options.snapToBeats ?? true) && beat.confidence >= SNAP_MIN_CONFIDENCE;
   const ibi = medianInterval(beat.beats);
-  const chords = framesToEvents(labels, strengths, hop, {
+  return framesToEvents(labels, strengths, hop, {
     minDuration: MIN_CHORD_SECONDS / timeScale,
     duration,
     beats: snap ? beat.beats : undefined,
@@ -187,7 +288,191 @@ function analyzeRawInternal(
         ? undefined
         : (evs) => refineBoundaries(evs, hpcp, hop, REFINE_RADIUS_SECONDS / timeScale),
   });
-  return { chords, beat, duration, version: ANALYSIS_VERSION, report };
+}
+
+/**
+ * ANALYSIS_VERSION 2 chord pipeline: chroma (chroma.ts) -> beat-synchronous median frames
+ * (beatSync.ts) -> key estimate -> Viterbi decoding (chordModel.ts) -> events.
+ */
+function hmmChords(
+  essentia: EssentiaInstance,
+  x: Float32Array,
+  beat: BeatInfo,
+  duration: number,
+  timeScale: number,
+  options: AnalyzeOptions,
+  report: (stage: AnalysisProgress['stage'], f: number) => void,
+): { chords: ChordEvent[]; scores?: ChordScores } {
+  const sr = ANALYSIS_SAMPLE_RATE;
+  report('chroma', 0);
+  const { source = 'nnls', hopSize = CHROMA_HOP, ...chromaOpts } = options.chroma ?? {};
+  const ch =
+    source === 'hpcp'
+      ? hpcpChroma(essentia, x, (f) => report('chroma', f))
+      : computeChroma(essentia, x, sr, { ...chromaOpts, hopSize, hpssSeconds: HPSS_SECONDS / timeScale }, (f) =>
+          report('chroma', f),
+        );
+  report('chroma', 1);
+  report('chords', 0);
+
+  const frameSeconds = ch.hopSize / sr;
+  const useBeats = (options.beatSync ?? true) && beat.confidence >= BEAT_SYNC_MIN_CONFIDENCE && beat.beats.length >= 4;
+  // One frame per beat by default (two per beat for slow tempi was tried: -0.6 majmin on the suite).
+  const subdivisions = options.beatSubdivisions ?? 1;
+  const bounds = useBeats
+    ? beatGrid(beat.beats, duration, Math.max(1, Math.round(subdivisions)))
+    : fixedGrid(duration, FALLBACK_STEP_SECONDS / timeScale);
+  const n = bounds.length - 1;
+  if (n <= 0) return { chords: [] };
+  const agg = aggregate(bounds, frameSeconds, ch.treble, ch.bass, ch.rms, options.aggregation ?? 'median');
+  const gate = Math.max(SILENCE_ABS_RMS, SILENCE_REL_RMS * percentile(ch.rms, 0.95));
+  const silent = new Uint8Array(n);
+  const durations = new Float32Array(n);
+  for (let j = 0; j < n; j++) {
+    silent[j] = agg.rms[j] < gate ? 1 : 0;
+    durations[j] = (bounds[j + 1] - bounds[j]) * timeScale;
+  }
+  const salience = tonalSalience(agg.treble, agg.bass, silent);
+  const input = { treble: agg.treble, bass: agg.bass, silent, durations, salience };
+  const keyMode = options.key ?? 'chords';
+  let key: Key | null = null;
+  if (keyMode !== 'none') {
+    const profile = chromaProfile(agg.treble, agg.bass, silent, durations);
+    key = keyFromChroma(essentia, profile, keyMode === 'profile' ? 'profile' : 'essentia');
+    if (keyMode === 'chords') {
+      // Two passes: decode with the chroma key, then re-estimate the key from the chords found
+      // (far more robust between neighbouring keys) and decode again.
+      const first = decodeChords(input, key, options.chordModel);
+      key = keyFromChords(first.labels, durations, profile) ?? key;
+    }
+  }
+  const { labels, confidence } = decodeChords(input, key, options.chordModel);
+  let scores: ChordScores | undefined;
+  if (options.includeScores) {
+    const { vocab, logLik } = emissionLogLik(input, options.chordModel);
+    const frames: ChordScores['frames'] = [];
+    for (let j = 0; j < n; j++) frames.push({ start: bounds[j], end: bounds[j + 1] });
+    scores = { frames, vocab, logLik, key, timeScale };
+  }
+  report('chords', 0.5);
+
+  const events: ChordEvent[] = [];
+  for (let j = 0; j < n; j++) {
+    events.push({
+      time: bounds[j],
+      duration: bounds[j + 1] - bounds[j],
+      chord: labels[j],
+      strength: labels[j] === NO_CHORD ? 0 : confidence[j],
+    });
+  }
+  const merged = absorbShort(events, MIN_CHORD_SECONDS / timeScale);
+  for (const e of merged) e.strength = e.chord === NO_CHORD ? 0 : Math.min(1, Math.max(0.01, e.strength ?? 0));
+  return { chords: normalizeEvents(merged, duration), scores };
+}
+
+/** Chroma energy per frame relative to the median over non-silent frames (see DecodeInput.salience). */
+function tonalSalience(treble: Float32Array, bass: Float32Array, silent: Uint8Array): Float32Array {
+  const n = silent.length;
+  const energy = new Float32Array(n);
+  const voiced: number[] = [];
+  for (let j = 0; j < n; j++) {
+    let e = 0;
+    for (let k = 0; k < 12; k++) e += treble[j * 12 + k] + bass[j * 12 + k];
+    energy[j] = e;
+    if (!silent[j]) voiced.push(e);
+  }
+  voiced.sort((a, b) => a - b);
+  const med = voiced.length ? voiced[voiced.length >> 1] : 0;
+  return energy.map((e) => (med > 0 ? e / med : 0));
+}
+
+/** Duration-weighted mean of the normalised treble chroma + half the normalised bass chroma (C = 0). */
+function chromaProfile(treble: Float32Array, bass: Float32Array, silent: Uint8Array, durations: Float32Array): Float64Array {
+  const profile = new Float64Array(12);
+  for (let j = 0; j < durations.length; j++) {
+    if (silent[j]) continue;
+    let tn = 0;
+    let bn = 0;
+    for (let k = 0; k < 12; k++) {
+      tn += treble[j * 12 + k];
+      bn += bass[j * 12 + k];
+    }
+    for (let k = 0; k < 12; k++) {
+      profile[k] += durations[j] * ((tn > 0 ? treble[j * 12 + k] / tn : 0) + 0.5 * (bn > 0 ? bass[j * 12 + k] / bn : 0));
+    }
+  }
+  return profile;
+}
+
+/**
+ * Key from the chroma profile. 'essentia': essentia Key (Temperley profiles, no polyphony model
+ * since our chroma holds fundamentals) on the A-based profile; 'profile': Krumhansl-Kessler
+ * correlation in JS (also the fallback). Not KeyExtractor: it would copy the whole song into WASM
+ * and recompute HPCP for no gain.
+ */
+function keyFromChroma(essentia: EssentiaInstance, profile: Float64Array, method: 'essentia' | 'profile'): Key | null {
+  if (method === 'essentia') {
+    let vec: VectorFloat | null = null;
+    try {
+      const aBased = new Float32Array(12);
+      for (let i = 0; i < 12; i++) aBased[i] = profile[(i + 9) % 12];
+      vec = essentia.arrayToVector(aBased);
+      const k = essentia.Key(vec, 4, 12, 'temperley', 0.6, false, false, false);
+      const tonic = keyNameToPc(k.key);
+      if (tonic !== null && k.strength > 0) {
+        return { tonic, minor: k.scale === 'minor', strength: Math.min(1, Math.max(0, k.strength)) };
+      }
+    } catch {
+      // Fall through to the JS estimator.
+    } finally {
+      vec?.delete();
+    }
+  }
+  return keyFromProfile(profile);
+}
+
+/**
+ * HPCP-based treble + bass chroma (C = 0) on 4096-sample frames, hop 2048, for comparing front ends:
+ * treble = the legacy 12-bin HPCP (40-5000 Hz), bass = HPCP of the peaks below 250 Hz.
+ */
+function hpcpChroma(essentia: EssentiaInstance, x: Float32Array, progress: (f: number) => void) {
+  const sr = ANALYSIS_SAMPLE_RATE;
+  const nFrames = Math.floor(x.length / HOP_SIZE) + 1;
+  const treble = new Float32Array(nFrames * 12);
+  const bass = new Float32Array(nFrames * 12);
+  const rms = new Float32Array(nFrames);
+  const buf = new Float32Array(FRAME_SIZE);
+  const half = FRAME_SIZE / 2;
+  for (let i = 0; i < nFrames; i++) {
+    const s = i * HOP_SIZE - half;
+    const a = Math.max(0, s);
+    const b = Math.min(x.length, s + FRAME_SIZE);
+    buf.fill(0);
+    if (b > a) buf.set(x.subarray(a, b), a - s);
+    let e = 0;
+    for (let k = half - HOP_SIZE / 2; k < half + HOP_SIZE / 2; k++) e += buf[k] * buf[k];
+    rms[i] = Math.sqrt(e / HOP_SIZE);
+    const frame = essentia.arrayToVector(buf);
+    const w = essentia.Windowing(frame, true, FRAME_SIZE, 'blackmanharris62');
+    const sp = essentia.Spectrum(w.frame);
+    const pk = essentia.SpectralPeaks(sp.spectrum, 0.00001, 5000, 100, 40, 'magnitude', sr);
+    const h = essentia.HPCP(pk.frequencies, pk.magnitudes, true, 500, 8, 5000, false, 40, true, 'unitMax', 440, sr, 12, 'squaredCosine', 1);
+    const hb = essentia.HPCP(pk.frequencies, pk.magnitudes, false, 500, 0, 250, false, 40, false, 'unitMax', 440, sr, 12, 'squaredCosine', 1);
+    for (let k = 0; k < 12; k++) {
+      // HPCP bin 0 = A (pitch class 9).
+      treble[i * 12 + ((k + 9) % 12)] = h.hpcp.get(k);
+      bass[i * 12 + ((k + 9) % 12)] = hb.hpcp.get(k);
+    }
+    frame.delete();
+    w.frame.delete();
+    sp.spectrum.delete();
+    pk.frequencies.delete();
+    pk.magnitudes.delete();
+    h.hpcp.delete();
+    hb.hpcp.delete();
+    if (i % 256 === 0) progress(i / nFrames);
+  }
+  return { treble, bass, rms, hopSize: HOP_SIZE };
 }
 
 /** Convert beats tracked on audio slowed to song tempo back to seconds of the input audio. */

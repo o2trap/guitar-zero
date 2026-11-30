@@ -114,6 +114,33 @@ describe('analyzeSamples (synthetic audio)', () => {
     expect(tiny.beat.confidence).toBe(0);
   });
 
+  it('includeScores: per-frame emission log-likelihoods + key, only on request', () => {
+    const x = strummedProgression(['G', 'Em', 'C', 'D'], { chordSeconds: 2, seed: 9 });
+    expect(analyzeRaw(essentia, wasm, x, 44100).scores).toBeUndefined();
+    const raw = analyzeRaw(essentia, wasm, x, 44100, undefined, { includeScores: true });
+    const s = raw.scores!;
+    expect(s.vocab[0]).toBe('N');
+    expect(s.vocab).toHaveLength(61);
+    expect(s.vocab).toEqual(expect.arrayContaining(['G', 'Em', 'C7', 'F#maj7', 'A#m7']));
+    expect(s.logLik).toBeInstanceOf(Float32Array);
+    expect(s.logLik.length).toBe(s.frames.length * s.vocab.length);
+    expect(s.frames[0].start).toBe(0);
+    expect(s.frames[s.frames.length - 1].end).toBeCloseTo(raw.duration, 6);
+    for (let i = 1; i < s.frames.length; i++) expect(s.frames[i].start).toBeCloseTo(s.frames[i - 1].end, 9);
+    expect(s.timeScale).toBe(1);
+    expect(s.key).toMatchObject({ tonic: 7, minor: false }); // G major
+    // The best label of a frame in the middle of the Em bar is Em.
+    const f = s.frames.findIndex((fr) => fr.start <= 3 && fr.end > 3);
+    const row = Array.from(s.logLik.subarray(f * s.vocab.length, (f + 1) * s.vocab.length));
+    expect(s.vocab[row.indexOf(Math.max(...row))]).toBe('Em');
+  });
+
+  it("engine 'legacy' still runs the version-1 pipeline (maj/min labels)", () => {
+    const x = strummedProgression(['C', 'G', 'Am', 'F'], { chordSeconds: 2, noise: 0.02 });
+    const raw = analyzeRaw(essentia, wasm, x, 44100, undefined, { engine: 'legacy' });
+    expect(chordsOnly(raw.chords).map((e) => e.chord)).toEqual(['C', 'G', 'Am', 'F']);
+  });
+
   it('timeScale 2: 2x-speed audio (same pitch) keeps chords, reports audio seconds, tempo in range', () => {
     // A song with 2 s chords and strums every 0.5 s, captured at 2x: 1 s chords, strums every 0.25 s.
     const sr = 44100;

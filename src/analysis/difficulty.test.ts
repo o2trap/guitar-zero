@@ -217,3 +217,14 @@ describe('simplifyToTriad', () => {
     expect(simplifyToTriad(input)).toBe(expected);
   });
 });
+
+describe('seventh chords across levels', () => {
+  it('beginner simplifies 7 / maj7 / m7 to triads; advanced and pro keep them (shapes exist for all)', () => {
+    const chords = [ev(0, 4, 'Dm7'), ev(4, 4, 'G7'), ev(8, 4, 'Cmaj7'), ev(12, 4, 'A7')];
+    const levels = buildAllLevels(chords, grid(120, 16), 16);
+    expect(levels.pro.chords.map((c) => c.chord)).toEqual(['Dm7', 'G7', 'Cmaj7', 'A7']);
+    expect(levels.advanced.chords.map((c) => c.chord)).toEqual(['Dm7', 'G7', 'Cmaj7', 'A7']);
+    expect(levels.beginner.chords.map((c) => c.chord)).toEqual(['Dm', 'G', 'C', 'A']);
+    for (const s of levels.beginner.strums) expect(['Dm', 'G', 'C', 'A']).toContain(s.chord);
+  });
+});

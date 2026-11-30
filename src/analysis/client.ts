@@ -6,7 +6,7 @@ import type { AnalysisProgress, Chart } from '../types';
 import type { RawAnalysis } from './essentiaAnalyzer';
 import type { AnalysisResponse, AnalyzeRequest } from './messages';
 
-export type { RawAnalysis } from './essentiaAnalyzer';
+export type { ChordScores, Key, RawAnalysis } from './essentiaAnalyzer';
 
 export type AnalysisInput = AudioBuffer | { samples: Float32Array; sampleRate: number };
 
@@ -77,6 +77,11 @@ export interface AnalyzeAudioRawOptions extends AnalyzeAudioOptions {
    * thresholds are interpreted in song time. Default 1.
    */
   timeScale?: number;
+  /**
+   * Also return `result.scores`: decoding frames, label vocabulary, per-frame emission
+   * log-likelihoods (Float32Array, transferred) and the detected key. Default false.
+   */
+  includeScores?: boolean;
 }
 
 /**
@@ -88,7 +93,9 @@ export function analyzeAudioRaw(
   onProgress?: (p: AnalysisProgress) => void,
   options: AnalyzeAudioRawOptions = {},
 ): Promise<RawAnalysis> {
-  return runWorker(input, { raw: true, timeScale: options.timeScale }, onProgress, options.signal, (msg) =>
+  const req: AnalyzeRequest['options'] = { raw: true, timeScale: options.timeScale };
+  if (options.includeScores) req.includeScores = true;
+  return runWorker(input, req, onProgress, options.signal, (msg) =>
     msg.type === 'raw-result' ? { value: msg.result } : null,
   );
 }

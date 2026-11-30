@@ -6,3 +6,7 @@ coverage
 .env*
 .vercel
 .claude/worktrees/
+
+# Local chord-eval material (never commit recordings or annotations)
+eval-local/
+*.lab
