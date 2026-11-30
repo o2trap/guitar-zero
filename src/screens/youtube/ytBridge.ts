@@ -27,7 +27,7 @@ export interface PlayerOptions {
 
 export interface YouTubeDeps {
   parseVideoId(input: string): string | null;
-  getTabCaptureSupport(): { supported: boolean; reason?: string };
+  getTabCaptureSupport(): { supported: boolean; reason?: string; suppressLocalAudio?: boolean };
   createPlayer(el: HTMLElement, videoId: string, opts: PlayerOptions): Promise<Player>;
   /** Must be called synchronously inside a click / key handler (user activation). */
   startTabCapture(): Promise<Capture>;
@@ -56,4 +56,4 @@ export function setYouTubeDeps(over: Partial<YouTubeDeps>): void {
   deps = { ...real, ...over };
 }
 
-export { captureErrorCode, type CaptureErrorCode } from './ytMeta';
+export { captureErrorCode, friendlyYouTubeError, type CaptureErrorCode } from './ytMeta';

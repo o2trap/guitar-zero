@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { captureErrorCode, formatEta, scanEtaSeconds, splitVideoTitle, thumbnailUrl, videoIdOfSong, youTubeSongId } from './ytMeta';
+import { captureErrorCode, friendlyYouTubeError, scanErrorCode, ytErrorCode, formatEta, scanEtaSeconds, splitVideoTitle, thumbnailUrl, videoIdOfSong, youTubeSongId } from './ytMeta';
 
 describe('song ids', () => {
   it('round-trips yt:<id>', () => {
@@ -23,9 +23,34 @@ describe('captureErrorCode', () => {
   it('reads the code of CaptureError-like errors', () => {
     expect(captureErrorCode(Object.assign(new Error('x'), { code: 'no-audio' }))).toBe('no-audio');
     expect(captureErrorCode({ code: 'wrong-surface' })).toBe('wrong-surface');
-    expect(captureErrorCode({ code: 'failed' })).toBeNull();
+    expect(captureErrorCode({ code: 'failed' })).toBe('failed');
+    expect(captureErrorCode({ name: 'CaptureError', code: 'ended' })).toBe('ended');
+    expect(captureErrorCode({ name: 'ScanError', code: 'no-audio' })).toBeNull();
+    expect(captureErrorCode({ code: 'bogus' })).toBeNull();
     expect(captureErrorCode(new Error('plain'))).toBeNull();
     expect(captureErrorCode(null)).toBeNull();
+  });
+});
+
+describe('friendly errors', () => {
+  const err = (name: string, code: string) => Object.assign(new Error('raw'), { name, code });
+
+  it('maps YtError codes', () => {
+    expect(ytErrorCode(err('YtError', 'embed-blocked'))).toBe('embed-blocked');
+    expect(friendlyYouTubeError(err('YtError', 'embed-blocked'), 'x')).toBe("This video's owner doesn't allow embedding — try another video.");
+    expect(friendlyYouTubeError(err('YtError', 'not-found'), 'x')).toMatch(/removed or made private/);
+  });
+
+  it('maps ScanError codes, distinct from capture codes with the same name', () => {
+    expect(scanErrorCode(err('ScanError', 'no-audio'))).toBe('no-audio');
+    expect(friendlyYouTubeError(err('ScanError', 'silent'), 'x')).toMatch(/silent/);
+    expect(friendlyYouTubeError(err('ScanError', 'too-long'), 'x')).toMatch(/20 minutes/);
+    expect(scanErrorCode(err('CaptureError', 'no-audio'))).toBeNull();
+  });
+
+  it('falls back to the message, then the fallback', () => {
+    expect(friendlyYouTubeError(new Error('boom'), 'x')).toBe('boom');
+    expect(friendlyYouTubeError(null, 'fallback')).toBe('fallback');
   });
 });
 
