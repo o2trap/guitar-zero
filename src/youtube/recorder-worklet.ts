@@ -30,6 +30,8 @@ export interface RecorderMessage {
 
 class RecorderProcessor extends AudioWorkletProcessor {
   private buf: Float32Array;
+  /** Block size, kept separately: the posted buffer is transferred (detached, length 0). */
+  private readonly blockFrames: number;
   private filled = 0;
   private startFrame = 0;
   private running = true;
@@ -37,7 +39,8 @@ class RecorderProcessor extends AudioWorkletProcessor {
   constructor(options: { processorOptions?: { blockFrames?: number } }) {
     super(options);
     const requested = Math.floor(options?.processorOptions?.blockFrames ?? 4096);
-    this.buf = new Float32Array(Math.max(128, Math.min(32768, requested)));
+    this.blockFrames = Math.max(128, Math.min(32768, requested));
+    this.buf = new Float32Array(this.blockFrames);
     this.port.onmessage = (e: MessageEvent) => {
       if (e.data === 'stop') this.running = false;
     };
@@ -58,7 +61,7 @@ class RecorderProcessor extends AudioWorkletProcessor {
         const samples = this.buf;
         const msg: RecorderMessage = { samples, frame: this.startFrame, endTime: (currentFrame + i + 1) / sampleRate };
         this.port.postMessage(msg, [samples.buffer]);
-        this.buf = new Float32Array(samples.length);
+        this.buf = new Float32Array(this.blockFrames);
         this.filled = 0;
       }
     }
