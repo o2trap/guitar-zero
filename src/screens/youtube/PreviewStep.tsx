@@ -27,7 +27,7 @@ export function PreviewStep({
   const half = duration > 0 ? formatTime(duration / 2) : null;
   return (
     <div className="gz-yt-side">
-      <h2 className="gz-yt-side__title">{title || 'Loading video…'}</h2>
+      <h2 className="gz-yt-side__title">{title || (error ? 'Video unavailable' : 'Loading video…')}</h2>
       {duration > 0 && <p className="gz-muted gz-small">Length {formatTime(duration)}</p>}
       {error && (
         <p className="gz-warn" role="alert">

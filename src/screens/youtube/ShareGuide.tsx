@@ -33,6 +33,10 @@ export const CAPTURE_HELP: Record<GuideProblem, { title: string; body: string; s
     title: 'Needs a click or key press',
     body: 'Browsers only open the share prompt after a click or a key press — a gamepad button does not count. Click “Try again” or press Enter.',
   },
+  ended: {
+    title: 'Sharing stopped',
+    body: 'Tab sharing ended before the scan could start. Try again and keep sharing until the scan finishes.',
+  },
   stopped: {
     title: 'Sharing stopped',
     body: 'You stopped sharing (Chrome’s “Stop sharing” bar), so the scan was cancelled. Start again whenever you’re ready.',
@@ -80,7 +84,20 @@ function ButtonsArt() {
  * Step 3: what to do in Chrome's share prompt — shown BEFORE we open it.
  * `onOpenPicker` must call startTabCapture() synchronously (user activation).
  */
-export function ShareGuide({ error, busy, onOpenPicker, onBack }: { error: GuideError | null; busy: boolean; onOpenPicker: () => void; onBack: () => void }) {
+export function ShareGuide({
+  error,
+  busy,
+  hearsScan = false,
+  onOpenPicker,
+  onBack,
+}: {
+  error: GuideError | null;
+  busy: boolean;
+  /** Browser can't mute the tab while it's captured (no suppressLocalAudioPlayback). */
+  hearsScan?: boolean;
+  onOpenPicker: () => void;
+  onBack: () => void;
+}) {
   const help = error ? CAPTURE_HELP[error.problem] : null;
   const blocked = error?.problem === 'unsupported';
   const nav = useMenuNav({
@@ -142,7 +159,13 @@ export function ShareGuide({ error, busy, onOpenPicker, onBack }: { error: Guide
           {error?.detail && <p className="gz-muted gz-small">{error.detail}</p>}
         </div>
       )}
-      {!help && <p className="gz-muted gz-small">The tab goes quiet while it's shared — that's normal. Keep this tab open until the scan finishes.</p>}
+      {hearsScan ? (
+        <p className="gz-warn gz-small" role="note">
+          You'll hear the video at 2x during the scan — this browser can't mute the tab while it's shared. Keep this tab open until the scan finishes.
+        </p>
+      ) : (
+        !help && <p className="gz-muted gz-small">The tab goes quiet while it's shared — that's normal. Keep this tab open until the scan finishes.</p>
+      )}
       <div className="gz-row">
         <button type="button" className="gz-btn" {...nav.itemProps(0)} disabled={busy || blocked}>
           {busy ? 'Waiting for Chrome…' : help ? 'Try again' : 'Open share prompt'}

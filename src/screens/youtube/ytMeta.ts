@@ -63,7 +63,7 @@ export const SCAN_ERROR_TEXT: Record<ScanErrorCode, string> = {
   'no-duration': "YouTube didn't say how long this video is (live streams can't be scanned).",
   'too-long': 'This video is too long for a quick scan (the limit is 20 minutes).',
   'no-audio': 'No sound reached the scan. Share the tab again with “Also share tab audio” switched on.',
-  silent: "The captured audio was silent. Turn up YouTube's own volume (unmute the video) and try again.",
+  silent: 'The captured audio was silent. Share the tab again with “Also share tab audio” switched on, and check the video isn\'t muted.',
   stalled: 'The video stopped making progress for too long (ads or buffering). Try again.',
   'recorder-failed': "The audio recorder couldn't start. Reload the page and try again.",
 };

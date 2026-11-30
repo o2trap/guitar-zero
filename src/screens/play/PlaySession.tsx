@@ -12,6 +12,7 @@ import type { PlayResult } from './PlayScreen';
 import { PracticeBar } from './PracticeBar';
 import { formatRate } from './rates';
 import { BufferTransport, type Transport } from './transport';
+import { Dialog } from '../../ui/Dialog';
 import { WaitingOverlay } from './WaitingOverlay';
 import { openYouTubeTransport } from './youtubePlay';
 
@@ -54,6 +55,10 @@ export function PlaySession({
     pitchPreserved: isVideo,
   });
   const [loading, setLoading] = useState(isVideo);
+  /** A YouTube player error after the video loaded (removed, blocked…): the run can't continue. */
+  const [playerError, setPlayerError] = useState<string | null>(null);
+  const playerErrorRef = useRef<string | null>(null);
+  playerErrorRef.current = playerError;
   const [showPractice, setShowPractice] = useState(false);
   const [webgl, setWebgl] = useState(true);
   const [fatal, setFatal] = useState<string | null>(null);
@@ -80,7 +85,11 @@ export function PlaySession({
         return new BufferTransport(ctx, media.buffer, s.musicVolume);
       }
       if (!videoHost) throw new Error('No video area.');
-      return openYouTubeTransport(videoHost, media.videoId, song.chart.duration, s.musicVolume);
+      return openYouTubeTransport(videoHost, media.videoId, song.chart.duration, s.musicVolume, (msg) => {
+        if (cancelled) return;
+        engine?.pause();
+        setPlayerError(msg);
+      });
     };
 
     makeTransport().then(
@@ -153,6 +162,7 @@ export function PlaySession({
     };
     const onKey = (e: KeyboardEvent) => {
       const eng = engineRef.current;
+      if (playerErrorRef.current) return; // the error dialog owns the keys
       if (!eng || e.ctrlKey || e.metaKey || e.altKey) return;
       if (e.key === ' ' || e.key === 'Enter' || e.code === 'Space') {
         if (!running()) return;
@@ -193,7 +203,7 @@ export function PlaySession({
     };
     const unsubPad = subscribePad((i) => {
       const eng = engineRef.current;
-      if (!eng) return;
+      if (!eng || playerErrorRef.current) return;
       if (i === 'confirm' && running()) eng.strum();
       else if (i === 'start') {
         if (eng.currentState === 'paused') eng.resume();
@@ -276,7 +286,13 @@ export function PlaySession({
       >
         <span>STRUM</span>
       </button>
-      {paused && (
+      {playerError && (
+        <Dialog title="YouTube stopped playing" onClose={onQuit} actions={[{ label: 'Quit to song select', onSelect: onQuit }]}>
+          <p>{playerError}</p>
+          <p className="gz-muted gz-small">Your chart is still saved. This run's score isn't kept.</p>
+        </Dialog>
+      )}
+      {paused && !playerError && (
         <PauseMenu
           title={song.title}
           practice={practice}

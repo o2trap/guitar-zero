@@ -15,7 +15,7 @@ import { ScanStep, type ScanView } from './ScanStep';
 import { ShareGuide, type GuideError } from './ShareGuide';
 import { UrlStep } from './UrlStep';
 import { yt, type Capture, type Player, type ScanProgress } from './ytBridge';
-import { captureErrorCode, splitVideoTitle, thumbnailUrl, youTubeSongId } from './ytMeta';
+import { captureErrorCode, friendlyYouTubeError, splitVideoTitle, thumbnailUrl, youTubeSongId } from './ytMeta';
 
 type Step = 'url' | 'preview' | 'guide' | 'scan';
 
@@ -71,6 +71,20 @@ export function YouTubeAddScreen({ onDone, onCancel }: { onDone: (songId: string
   const hostRef = useRef<HTMLDivElement>(null);
   const scan = useRef<{ token: number; abort: AbortController; capture: Capture; stoppedByUser: boolean; offEnded: unknown } | null>(null);
   const tokenRef = useRef(0);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  const [hearsScan] = useState(() => {
+    try {
+      return yt().getTabCaptureSupport().suppressLocalAudio === false;
+    } catch {
+      return false;
+    }
+  });
   const doneRef = useRef(onDone);
   doneRef.current = onDone;
 
@@ -95,6 +109,8 @@ export function YouTubeAddScreen({ onDone, onCancel }: { onDone: (songId: string
           }
           p = pl;
           setPlayer(pl);
+          // Errors after ready (video removed, embedding blocked…). destroy() drops the listener.
+          pl.onError((err) => !cancelled && setPlayerError(friendlyYouTubeError(err, 'YouTube reported a problem with this video.')));
           // Title / length arrive with the video's metadata; poll briefly.
           let tries = 0;
           const read = () => {
@@ -108,7 +124,7 @@ export function YouTubeAddScreen({ onDone, onCancel }: { onDone: (songId: string
           poll = window.setInterval(read, 500);
         },
         (err: unknown) => {
-          if (!cancelled) setPlayerError(message(err, "Couldn't load this video. It may be private or not allow embedding."));
+          if (!cancelled) setPlayerError(friendlyYouTubeError(err, "Couldn't load this video. It may be private or not allow embedding."));
         },
       );
     return () => {
@@ -253,7 +269,7 @@ export function YouTubeAddScreen({ onDone, onCancel }: { onDone: (songId: string
           }
           console.error(err);
           sfx.play('miss');
-          setScanError(message(err, 'Unknown error'));
+          setScanError(friendlyYouTubeError(err, 'Unknown error'));
         },
       );
   };
@@ -272,6 +288,11 @@ export function YouTubeAddScreen({ onDone, onCancel }: { onDone: (songId: string
     setGuideError(null);
     pending.then(
       (capture) => {
+        // Left the screen while the prompt was open: never leave the tab captured (it stays muted).
+        if (!mounted.current) {
+          capture.stop();
+          return;
+        }
         setPicking(false);
         sfx.play('select');
         runScan(capture);
@@ -279,8 +300,11 @@ export function YouTubeAddScreen({ onDone, onCancel }: { onDone: (songId: string
       (err: unknown) => {
         setPicking(false);
         sfx.play('miss', 0.5);
+        if (!mounted.current) return;
         const code = captureErrorCode(err);
         if (code === 'denied' && !activated) setGuideError({ problem: 'no-activation' });
+        else if (code === 'ended') setGuideError({ problem: 'stopped' });
+        else if (code === 'failed') setGuideError({ problem: 'failed', detail: message(err, '') || undefined });
         else if (code) setGuideError({ problem: code });
         else setGuideError({ problem: 'failed', detail: message(err, '') || undefined });
       },
@@ -304,7 +328,7 @@ export function YouTubeAddScreen({ onDone, onCancel }: { onDone: (songId: string
           }} onChangeVideo={changeVideo} />;
       break;
     case 'guide':
-      side = <ShareGuide error={guideError} busy={picking} onOpenPicker={openPicker} onBack={() => setStep('preview')} />;
+      side = <ShareGuide error={guideError} busy={picking} hearsScan={hearsScan} onOpenPicker={openPicker} onBack={() => setStep('preview')} />;
       break;
     case 'scan':
       side = <ScanStep view={view} error={scanError} tabMuted={tabMuted} onCancel={cancelScan} onRetry={() => setStep('guide')} />;

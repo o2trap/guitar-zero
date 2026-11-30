@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { captureErrorCode, friendlyYouTubeError, scanErrorCode, ytErrorCode, formatEta, scanEtaSeconds, splitVideoTitle, thumbnailUrl, videoIdOfSong, youTubeSongId } from './ytMeta';
+import { SCAN_ERROR_TEXT, YT_ERROR_TEXT, captureErrorCode, friendlyYouTubeError, scanErrorCode, ytErrorCode, formatEta, scanEtaSeconds, splitVideoTitle, thumbnailUrl, videoIdOfSong, youTubeSongId } from './ytMeta';
 
 describe('song ids', () => {
   it('round-trips yt:<id>', () => {
@@ -46,6 +46,21 @@ describe('friendly errors', () => {
     expect(friendlyYouTubeError(err('ScanError', 'silent'), 'x')).toMatch(/silent/);
     expect(friendlyYouTubeError(err('ScanError', 'too-long'), 'x')).toMatch(/20 minutes/);
     expect(scanErrorCode(err('CaptureError', 'no-audio'))).toBeNull();
+  });
+
+  it('has a non-empty message for every ScanError and YtError code', () => {
+    const scan = ['no-duration', 'too-long', 'no-audio', 'silent', 'stalled', 'recorder-failed'] as const;
+    const ytc = ['invalid-id', 'html5', 'not-found', 'embed-blocked', 'api-load-failed', 'timeout', 'unknown'] as const;
+    for (const c of scan) {
+      expect(SCAN_ERROR_TEXT[c].length).toBeGreaterThan(10);
+      expect(friendlyYouTubeError(err('ScanError', c), '')).toBe(SCAN_ERROR_TEXT[c]);
+    }
+    for (const c of ytc) {
+      expect(YT_ERROR_TEXT[c].length).toBeGreaterThan(10);
+      expect(friendlyYouTubeError(err('YtError', c), '')).toBe(YT_ERROR_TEXT[c]);
+    }
+    expect(SCAN_ERROR_TEXT['no-audio']).toMatch(/Also share tab audio/);
+    expect(SCAN_ERROR_TEXT.silent).toMatch(/Also share tab audio/);
   });
 
   it('falls back to the message, then the fallback', () => {

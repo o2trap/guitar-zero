@@ -244,6 +244,21 @@ describe('YouTubeTransport', () => {
     expect(t.stalled).toBe(true);
   });
 
+  it('invalidates the VideoClock after seeks and rate changes', () => {
+    const p = new FakePlayer();
+    let n = 0;
+    const c = { ...fakeClock(p), invalidate: () => n++ };
+    const t = new YouTubeTransport(p, c);
+    t.seek(5);
+    expect(n).toBe(1);
+    t.setRate(0.75);
+    expect(n).toBe(2);
+    t.play(5); // already there: no seek
+    expect(n).toBe(2);
+    t.play(1);
+    expect(n).toBe(3);
+  });
+
   it('fires ended from the player state and cleans up on dispose', () => {
     const p = new FakePlayer();
     const t = new YouTubeTransport(p, fakeClock(p));

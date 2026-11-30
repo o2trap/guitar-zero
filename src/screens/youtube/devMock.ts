@@ -9,6 +9,9 @@
  *   ?mock-youtube=unsupported    → browser "can't" capture tabs
  *   ?mock-youtube=denied|no-audio|wrong-surface → share prompt fails that way
  *   ?mock-youtube=stop-share     → sharing "stops" (Chrome bar) 3 s into the scan
+ *   ?mock-youtube=no-suppress    → browser can't mute the tab while capturing (2x warning)
+ *   ?mock-youtube=embed-blocked  → the player fails with YtError('embed-blocked')
+ *   &mock-error=12               → play mode: the player reports 'not-found' 12 s in
  *   &mock-fast=8                 → scan runs 8x faster than real time
  *   &mock-hold=0.42              → scan progress stops at 42% (screenshots)
  *   &mock-ad=20                  → play mode: an "ad" stalls the video at 20 s for 4 s
@@ -141,6 +144,16 @@ class MockPlayer {
     this.muted = false;
   }
   setVolume(): void {}
+  private readonly errorCbs = new Set<(e: unknown) => void>();
+  onError(cb: (e: unknown) => void): () => void {
+    this.errorCbs.add(cb);
+    return () => this.errorCbs.delete(cb);
+  }
+  failWith(code: string): void {
+    this.pauseVideo();
+    const err = Object.assign(new Error(`mock player error: ${code}`), { name: 'YtError', code });
+    for (const cb of [...this.errorCbs]) cb(err);
+  }
   onStateChange(cb: (s: number) => void): () => void {
     this.listeners.add(cb);
     return () => this.listeners.delete(cb);
@@ -148,6 +161,7 @@ class MockPlayer {
   destroy(): void {
     cancelAnimationFrame(this.raf);
     this.listeners.clear();
+    this.errorCbs.clear();
     this.root.remove();
   }
 }
@@ -194,11 +208,26 @@ export function installYouTubeMock(mode: string): void {
 
   setYouTubeDeps({
     getTabCaptureSupport: () =>
-      mode === 'unsupported' ? { supported: false, reason: 'Mock: this browser has no tab audio capture (Firefox, Safari, iOS and Android can’t share a tab’s sound).' } : { supported: true },
+      mode === 'unsupported'
+        ? { supported: false, reason: 'Mock: this browser has no tab audio capture (Firefox, Safari, iOS and Android can’t share a tab’s sound).' }
+        : { supported: true, suppressLocalAudio: mode !== 'no-suppress' },
 
-    createPlayer: async (el, videoId) => {
+    createPlayer: async (el, videoId, opts) => {
       await new Promise((r) => setTimeout(r, 250));
+      if (mode === 'embed-blocked') {
+        throw Object.assign(new Error('mock: embedding disabled'), { name: 'YtError', code: 'embed-blocked' });
+      }
       const p = new MockPlayer(el, videoId);
+      const errAt = Number(q('mock-error'));
+      if (Number.isFinite(errAt) && errAt > 0 && !opts.controls) {
+        // Play mode only (the add flow's player has controls).
+        const check = window.setInterval(() => {
+          if (p.getCurrentTime() >= errAt) {
+            window.clearInterval(check);
+            p.failWith('not-found');
+          }
+        }, 200);
+      }
       const adAt = Number(q('mock-ad'));
       if (Number.isFinite(adAt) && adAt > 0) p.ad = { at: adAt, real: 4, until: 0 };
       const handle = p as unknown as Player;

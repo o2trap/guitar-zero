@@ -161,8 +161,8 @@
 
 .gz-results__score {
   margin: 8px 0;
-  font-family: var(--font-display);
-  font-weight: 900;
+  font-family: var(--font-numeric);
+  font-weight: 800;
   font-size: clamp(1.8rem, 8vw, 2.8rem);
   font-variant-numeric: tabular-nums;
   text-shadow: var(--glow-cyan);
@@ -253,7 +253,8 @@
 
 .gz-stats dd {
   margin: 0;
-  font-family: var(--font-display);
+  font-family: var(--font-numeric);
+  font-variant-numeric: tabular-nums;
   font-weight: 800;
   font-size: 1.4rem;
 }

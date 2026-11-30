@@ -73,8 +73,8 @@
 }
 
 .gz-hud__score-value {
-  font-family: var(--font-display);
-  font-weight: 900;
+  font-family: var(--font-numeric);
+  font-weight: 800;
   font-size: clamp(1.4rem, 6vw, 2.2rem);
   font-variant-numeric: tabular-nums;
   line-height: 1;
@@ -150,8 +150,8 @@
 }
 
 .gz-combo__n {
-  font-family: var(--font-display);
-  font-weight: 900;
+  font-family: var(--font-numeric);
+  font-weight: 800;
   font-size: 2rem;
   font-variant-numeric: tabular-nums;
 }

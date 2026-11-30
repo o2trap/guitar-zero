@@ -159,6 +159,8 @@ export interface VideoPlayerLike {
   onStateChange(cb: (state: number) => void): unknown;
   setVolume?(v: number): void;
   unMute?(): void;
+  /** Player errors after ready (video removed, embedding blocked…). Returns an unsubscribe. */
+  onError?(cb: (err: unknown) => void): unknown;
   destroy?(): void;
 }
 
@@ -167,6 +169,8 @@ export interface VideoClockLike {
   now(): number;
   /** Video not advancing although it should (ads, buffering, stalls). */
   readonly stalled: boolean;
+  /** Force a re-anchor (VideoClock: call after seek / rate change). */
+  invalidate?(): void;
   dispose?(): void;
 }
 
@@ -195,7 +199,7 @@ export class StallDetector {
 
 /** Adds `stalled` (via StallDetector) to a smoothing clock such as `src/youtube` VideoClock. */
 export function withStallDetection(
-  base: { now(): number },
+  base: { now(): number; invalidate?(): void },
   player: Pick<VideoPlayerLike, 'getCurrentTime' | 'getPlayerState'>,
   wall: () => number = () => performance.now(),
 ): VideoClockLike {
@@ -208,6 +212,9 @@ export function withStallDetection(
     },
     get stalled() {
       return sample();
+    },
+    invalidate() {
+      base.invalidate?.();
     },
   };
 }
@@ -300,7 +307,10 @@ export class YouTubeTransport implements Transport {
 
   play(at?: number): void {
     const cur = this.player.getCurrentTime();
-    if (at !== undefined && Math.abs(cur - at) > 0.05) this.player.seekTo(Math.max(0, at));
+    if (at !== undefined && Math.abs(cur - at) > 0.05) {
+      this.player.seekTo(Math.max(0, at));
+      this.clock.invalidate?.();
+    }
     this.gate.arm(at ?? cur);
     this.wantPlaying = true;
     this.player.playVideo();
@@ -314,6 +324,7 @@ export class YouTubeTransport implements Transport {
   seek(t: number): void {
     this.gate.arm(t);
     this.player.seekTo(Math.max(0, t));
+    this.clock.invalidate?.();
   }
 
   setRate(r: number): number {
@@ -321,6 +332,7 @@ export class YouTubeTransport implements Transport {
     if (snapped !== this._rate) {
       this._rate = snapped;
       this.player.setPlaybackRate(snapped);
+      this.clock.invalidate?.();
     }
     return snapped;
   }
