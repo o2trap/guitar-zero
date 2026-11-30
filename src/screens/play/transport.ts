@@ -114,7 +114,7 @@ export class BufferTransport implements Transport {
     return s;
   }
 
-  onEnded(): () => void {
+  onEnded(_cb: () => void): () => void {
     // The engine ends file songs from the clock (it keeps running past the buffer).
     return () => undefined;
   }
@@ -168,6 +168,48 @@ export interface VideoClockLike {
   /** Video not advancing although it should (ads, buffering, stalls). */
   readonly stalled: boolean;
   dispose?(): void;
+}
+
+/**
+ * Detects a video that "plays" but doesn't move: an ad (the IFrame API keeps
+ * reporting the content's frozen time), buffering, or a stall. Pure: feed it
+ * the raw player time/state and a wall clock in ms.
+ */
+export class StallDetector {
+  private lastT = Number.NaN;
+  private lastChange = 0;
+
+  /** `thresholdMs`: how long the time may stand still before it counts as stalled. */
+  constructor(private readonly thresholdMs = 300) {}
+
+  sample(mediaTime: number, state: number, wallMs: number): boolean {
+    if (!(Math.abs(mediaTime - this.lastT) < 1e-3)) {
+      this.lastT = mediaTime;
+      this.lastChange = wallMs;
+    }
+    if (state === YT_STATE.ENDED || state === YT_STATE.PAUSED || state === YT_STATE.CUED) return false;
+    if (state === YT_STATE.BUFFERING) return true;
+    return wallMs - this.lastChange > this.thresholdMs;
+  }
+}
+
+/** Adds `stalled` (via StallDetector) to a smoothing clock such as `src/youtube` VideoClock. */
+export function withStallDetection(
+  base: { now(): number },
+  player: Pick<VideoPlayerLike, 'getCurrentTime' | 'getPlayerState'>,
+  wall: () => number = () => performance.now(),
+): VideoClockLike {
+  const det = new StallDetector();
+  const sample = () => det.sample(player.getCurrentTime(), player.getPlayerState(), wall());
+  return {
+    now() {
+      sample();
+      return base.now();
+    },
+    get stalled() {
+      return sample();
+    },
+  };
 }
 
 /** Media must move this far past the play/seek point before a stall counts. */

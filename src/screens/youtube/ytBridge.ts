@@ -13,7 +13,7 @@ import { getTabCaptureSupport } from '../../youtube/support';
 import { VideoClock } from '../../youtube/videoClock';
 import { parseVideoId } from '../../youtube/videoId';
 import { createPlayer, type YtPlayer } from '../../youtube/ytApi';
-import type { VideoClockLike } from '../play/transport';
+import { withStallDetection, type VideoClockLike } from '../play/transport';
 
 export type Player = YtPlayer;
 export type Capture = TabCapture;
@@ -35,16 +35,14 @@ export interface YouTubeDeps {
   createVideoClock(player: Player): VideoClockLike;
 }
 
-type CreatePlayerOpts = Parameters<typeof createPlayer>[2];
-
 const real: YouTubeDeps = {
   parseVideoId,
   getTabCaptureSupport,
-  // RECONCILE: the contract doesn't spell out `opts`; we only need controls on/off.
-  createPlayer: (el, id, o) => createPlayer(el, id, { controls: o.controls } as unknown as CreatePlayerOpts),
+  createPlayer: (el, id, o) => createPlayer(el, id, { controls: o.controls }),
   startTabCapture,
   runQuickScan,
-  createVideoClock: (p) => new VideoClock(p),
+  // VideoClock smooths the time; the stall flag (ads / buffering) comes from our detector.
+  createVideoClock: (p) => withStallDetection(new VideoClock(p), p),
 };
 
 let deps: YouTubeDeps = real;

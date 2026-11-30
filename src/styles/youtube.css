@@ -1,0 +1,692 @@
+/* ================= Stage 2: YouTube ================= */
+
+/* ---------- song select ---------- */
+.gz-art-wrap {
+  position: relative;
+  display: block;
+  width: 100%;
+}
+
+.gz-art__badge {
+  position: absolute;
+  left: 8px;
+  bottom: 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px 2px 6px;
+  border-radius: 6px;
+  background: rgba(7, 2, 15, 0.82);
+  border: 1px solid rgba(255, 64, 64, 0.85);
+  font-family: var(--font-display);
+  font-size: 0.6rem;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: #fff;
+}
+
+.gz-art__badge::before {
+  content: '';
+  width: 0;
+  height: 0;
+  border-left: 6px solid #ff4040;
+  border-top: 4px solid transparent;
+  border-bottom: 4px solid transparent;
+}
+
+.gz-card--yt .gz-card--yt__icon {
+  display: grid;
+  place-items: center;
+  width: 88px;
+  height: 88px;
+  border-radius: 50%;
+  border: 3px solid var(--magenta);
+  color: var(--magenta);
+  box-shadow: var(--glow-magenta);
+  filter: drop-shadow(0 0 6px rgba(255, 43, 214, 0.8));
+}
+
+.gz-yt-hint {
+  margin-top: 10px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 181, 71, 0.45);
+  background: rgba(20, 7, 42, 0.85);
+  font-size: 0.78rem;
+  color: var(--warn);
+}
+
+.gz-yt-hint summary {
+  cursor: pointer;
+  list-style-position: outside;
+}
+
+.gz-yt-hint p {
+  margin: 6px 0 0;
+  color: var(--muted);
+}
+
+/* ---------- add flow layout ---------- */
+.gz-yt .gz-screen__body {
+  justify-content: flex-start;
+}
+
+.gz-yt__layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(300px, 1fr);
+  gap: clamp(14px, 2.5vw, 28px);
+  align-items: start;
+  width: min(1180px, 100%);
+}
+
+.gz-yt__panel {
+  width: 100%;
+}
+
+@media (max-width: 860px) {
+  .gz-yt__layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.gz-yt-video {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  /* YouTube's minimum embed viewport. */
+  min-width: 200px;
+  min-height: 200px;
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+  background: #000;
+  border: 2px solid rgba(34, 230, 255, 0.55);
+  box-shadow:
+    0 0 26px rgba(34, 230, 255, 0.35),
+    0 20px 60px rgba(0, 0, 0, 0.6);
+}
+
+.gz-yt-video__host,
+.gz-yt-video__host > div,
+.gz-yt-video__host iframe {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+}
+
+/* While scanning we drive the player; clicks would disturb the scan (ads stay clickable). */
+.gz-yt-video.is-locked .gz-yt-video__host {
+  pointer-events: none;
+}
+
+.gz-yt-video__loading {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  margin: 0;
+  color: var(--muted);
+}
+
+.gz-yt-video__rate {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  padding: 2px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--lime);
+  background: rgba(7, 2, 15, 0.8);
+  font-family: var(--font-display);
+  font-weight: 900;
+  font-size: 0.8rem;
+  color: var(--lime);
+  box-shadow: var(--glow-lime);
+  pointer-events: none;
+}
+
+.gz-yt-side {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.gz-yt-side > p {
+  margin: 0;
+}
+
+.gz-yt-side__title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-weight: 800;
+  font-size: 1.05rem;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.gz-yt-side .gz-subheading {
+  margin: 8px 0 0;
+}
+
+.gz-yt-side .gz-row {
+  margin-top: 6px;
+}
+
+.gz-yt-notice {
+  display: flex;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid rgba(34, 230, 255, 0.4);
+  background: rgba(34, 230, 255, 0.06);
+  font-size: 0.86rem;
+  line-height: 1.45;
+}
+
+.gz-yt-notice__icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 1px solid var(--cyan);
+  color: var(--cyan);
+  font-family: var(--font-display);
+  font-size: 0.75rem;
+  font-weight: 900;
+}
+
+/* ---------- url step ---------- */
+.gz-yt-url {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: clamp(0px, 6vh, 60px);
+}
+
+.gz-yt-url__label {
+  font-family: var(--font-display);
+  font-weight: 800;
+  font-size: 0.85rem;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--cyan);
+}
+
+.gz-yt-url > p {
+  margin: 0;
+}
+
+.gz-input {
+  width: 100%;
+  min-height: 54px;
+  padding: 0 18px;
+  border-radius: 14px;
+  border: 2px solid var(--panel-edge);
+  background: rgba(7, 2, 15, 0.8);
+  color: var(--text);
+  font: inherit;
+  font-size: 1rem;
+}
+
+.gz-input::placeholder {
+  color: rgba(167, 152, 200, 0.6);
+}
+
+.gz-input[data-focused='true'],
+.gz-input:focus {
+  border-color: var(--cyan);
+  box-shadow: var(--glow-cyan);
+  outline: none;
+}
+
+.gz-input[aria-invalid='true'] {
+  border-color: var(--warn);
+}
+
+/* ---------- scan modes ---------- */
+.gz-modes {
+  display: grid;
+  gap: 10px;
+}
+
+.gz-mode {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 12px 14px;
+  border-radius: 16px;
+  border: 2px solid var(--panel-edge);
+  background: rgba(7, 2, 15, 0.6);
+  text-align: left;
+  transition:
+    border-color 0.15s ease,
+    box-shadow 0.15s ease,
+    transform 0.12s ease;
+}
+
+.gz-mode[data-focused='true'] {
+  border-color: var(--lime);
+  box-shadow: var(--glow-lime);
+  transform: scale(1.02);
+}
+
+.gz-mode[aria-disabled='true'] {
+  opacity: 0.5;
+}
+
+.gz-mode[aria-disabled='true'][data-focused='true'] {
+  border-color: var(--panel-edge);
+  box-shadow: none;
+  transform: none;
+}
+
+.gz-mode__rate {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 52px;
+  height: 52px;
+  border-radius: 14px;
+  border: 2px solid currentColor;
+  font-family: var(--font-display);
+  font-weight: 900;
+  font-size: 1.1rem;
+  color: var(--lime);
+}
+
+.gz-mode[aria-disabled='true'] .gz-mode__rate {
+  color: var(--muted);
+}
+
+.gz-mode__body {
+  display: grid;
+  gap: 2px;
+}
+
+.gz-mode__name {
+  font-family: var(--font-display);
+  font-weight: 800;
+  font-size: 0.95rem;
+  letter-spacing: 0.06em;
+}
+
+.gz-mode__desc {
+  font-size: 0.82rem;
+  color: var(--muted);
+}
+
+/* ---------- share guide ---------- */
+.gz-share__steps {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.gz-share__step {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  grid-template-areas:
+    'n text'
+    'n art';
+  align-items: center;
+  gap: 6px 12px;
+  padding: 12px;
+  border-radius: 16px;
+  border: 1px solid rgba(190, 120, 255, 0.3);
+  background: linear-gradient(135deg, rgba(36, 12, 72, 0.85), rgba(12, 4, 26, 0.85));
+}
+
+.gz-share__step.is-alert {
+  border-color: var(--warn);
+  box-shadow: 0 0 18px rgba(255, 181, 71, 0.45);
+  animation: gz-pulse 1.1s ease-in-out 3;
+}
+
+.gz-share__n {
+  grid-area: n;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  border: 2px solid var(--magenta);
+  font-family: var(--font-display);
+  font-weight: 900;
+  font-size: 1.2rem;
+  color: #fff;
+  text-shadow: var(--glow-magenta);
+  box-shadow: var(--glow-magenta);
+}
+
+.gz-share__step:nth-child(2) .gz-share__n {
+  border-color: var(--cyan);
+  text-shadow: var(--glow-cyan);
+  box-shadow: var(--glow-cyan);
+}
+
+.gz-share__step:nth-child(3) .gz-share__n {
+  border-color: var(--lime);
+  text-shadow: var(--glow-lime);
+  box-shadow: var(--glow-lime);
+}
+
+.gz-share__text {
+  grid-area: text;
+  font-size: 0.98rem;
+}
+
+.gz-share__text strong {
+  color: #fff;
+  text-shadow: 0 0 8px rgba(34, 230, 255, 0.7);
+}
+
+/* Mini drawings of Chrome's share prompt (not screenshots). */
+.gz-share-art {
+  grid-area: art;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 10px;
+  background: rgba(240, 236, 255, 0.07);
+  border: 1px solid rgba(240, 236, 255, 0.14);
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+
+.gz-share-art__tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 9px;
+  border-radius: 6px;
+  border-bottom: 2px solid transparent;
+}
+
+.gz-share-art__tab.is-on {
+  color: #fff;
+  border-bottom-color: var(--magenta);
+  background: rgba(255, 43, 214, 0.15);
+}
+
+.gz-share-art__fav {
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  background: linear-gradient(135deg, var(--magenta), var(--cyan));
+}
+
+.gz-share-art__switch {
+  position: relative;
+  width: 30px;
+  height: 16px;
+  border-radius: 999px;
+  background: var(--cyan);
+  box-shadow: var(--glow-cyan);
+}
+
+.gz-share-art__switch span {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: #fff;
+}
+
+.gz-share-art--toggle {
+  color: #fff;
+}
+
+.gz-share-art--buttons {
+  justify-content: flex-end;
+}
+
+.gz-share-art__btn {
+  padding: 3px 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(240, 236, 255, 0.3);
+}
+
+.gz-share-art__btn.is-on {
+  border-color: var(--lime);
+  background: rgba(182, 255, 46, 0.2);
+  color: #fff;
+  box-shadow: var(--glow-lime);
+}
+
+.gz-share__error {
+  padding: 10px 14px;
+  border-left: 3px solid var(--warn);
+  border-radius: 8px;
+  background: rgba(255, 181, 71, 0.08);
+}
+
+.gz-share__error strong {
+  color: var(--warn);
+}
+
+.gz-share__error p {
+  margin: 4px 0 0;
+  font-size: 0.9rem;
+}
+
+@media (min-width: 1100px) {
+  .gz-yt__layout--guide .gz-share__step {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-areas: 'n text art';
+  }
+}
+
+/* ---------- scan ---------- */
+.gz-scan__chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.gz-scan__chip {
+  padding: 5px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--panel-edge);
+  background: rgba(10, 3, 22, 0.7);
+  font-family: var(--font-display);
+  font-size: 0.65rem;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--muted);
+  opacity: 0.6;
+}
+
+.gz-scan__chip.is-on {
+  opacity: 1;
+  color: var(--lime);
+  border-color: var(--lime);
+  box-shadow: var(--glow-lime);
+}
+
+.gz-scan__chip--paused-ad.is-on,
+.gz-scan__chip--buffering.is-on {
+  color: var(--warn);
+  border-color: var(--warn);
+  box-shadow: 0 0 10px rgba(255, 181, 71, 0.6);
+}
+
+.gz-scan__chip--analysing.is-on {
+  color: var(--cyan);
+  border-color: var(--cyan);
+  box-shadow: var(--glow-cyan);
+}
+
+.gz-scan__bar {
+  height: 14px;
+}
+
+.gz-scan__bar.is-working .gz-progress__fill {
+  background: repeating-linear-gradient(-45deg, var(--cyan) 0 10px, var(--magenta) 10px 20px);
+  background-size: 28px 28px;
+  animation: gz-scan-stripes 0.8s linear infinite;
+}
+
+@keyframes gz-scan-stripes {
+  to {
+    background-position: 28px 0;
+  }
+}
+
+.gz-scan__meta {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 14px;
+  font-size: 0.85rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.gz-scan__status {
+  font-family: var(--font-display);
+  font-size: 0.85rem;
+  letter-spacing: 0.04em;
+}
+
+/* ---------- play mode with video ---------- */
+.gz-play__video {
+  position: absolute;
+  z-index: 1;
+  top: var(--safe-t);
+  left: 50%;
+  transform: translateX(-50%);
+  /* Jumbotron above the highway's horizon; never under YouTube's 200px minimum. */
+  width: clamp(356px, 27vw, 480px);
+  aspect-ratio: 16 / 9;
+  min-height: 200px;
+  border-radius: 12px;
+  overflow: hidden;
+  background: #000;
+  border: 2px solid rgba(34, 230, 255, 0.6);
+  box-shadow:
+    0 0 18px rgba(34, 230, 255, 0.45),
+    0 12px 40px rgba(0, 0, 0, 0.6);
+  pointer-events: none;
+  transition:
+    width 0.3s ease,
+    top 0.3s ease;
+}
+
+.gz-play__video-host,
+.gz-play__video-host > div,
+.gz-play__video-host iframe {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+}
+
+.gz-play__video-loading {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+/* Ad / buffering: enlarge the video and let clicks through (e.g. "Skip ad"). */
+.gz-play--video[data-state='waiting'] .gz-play__video {
+  z-index: 6;
+  top: calc(var(--safe-t) + 40px);
+  width: min(640px, 86vw);
+  pointer-events: auto;
+}
+
+.gz-waiting {
+  position: absolute;
+  z-index: 6;
+  left: 50%;
+  bottom: calc(var(--safe-b) + 20px);
+  transform: translateX(-50%);
+  width: min(460px, calc(100vw - 32px));
+  padding: 14px 18px;
+  border-radius: var(--radius);
+  border: 1px solid var(--warn);
+  background: rgba(14, 4, 30, 0.94);
+  box-shadow: 0 0 22px rgba(255, 181, 71, 0.35);
+  text-align: center;
+}
+
+.gz-waiting p {
+  margin: 0 0 8px;
+}
+
+.gz-waiting__title {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-family: var(--font-display);
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: var(--warn);
+}
+
+.gz-waiting__dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--warn);
+  animation: gz-pulse 0.9s ease-in-out infinite;
+}
+
+.gz-practice__rates {
+  display: flex;
+  gap: 6px;
+}
+
+/* Narrow portrait: the video becomes a band across the top and the game sits below it. */
+@media (orientation: portrait) and (max-width: 700px) {
+  .gz-play--video {
+    --video-h: max(200px, 56.25vw);
+    --safe-t: calc(max(env(safe-area-inset-top), 10px) + var(--video-h));
+  }
+
+  .gz-play--video .gz-play__video,
+  .gz-play--video[data-state='waiting'] .gz-play__video {
+    top: env(safe-area-inset-top, 0px);
+    left: 0;
+    transform: none;
+    width: 100%;
+    height: var(--video-h);
+    aspect-ratio: auto;
+    border-radius: 0;
+    border-width: 0 0 2px;
+  }
+
+  .gz-play--video .gz-play__stage {
+    top: calc(env(safe-area-inset-top, 0px) + var(--video-h));
+    height: auto;
+    bottom: 0;
+  }
+
+  .gz-play--video .gz-hud__progress {
+    top: calc(env(safe-area-inset-top, 0px) + var(--video-h));
+  }
+}
+
+/* Short landscape (phones): keep the jumbotron at YouTube's minimum size, tucked to the top. */
+@media (max-height: 520px) and (orientation: landscape) {
+  .gz-play--video .gz-play__video {
+    top: 6px;
+    width: 356px;
+  }
+}
