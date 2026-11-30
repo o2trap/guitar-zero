@@ -38,7 +38,7 @@ permissions:
 
 concurrency:
   group: benchmark-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false # benchmark runs are slow and informative: queue, never cancel
 
 jobs:
   benchmark:
