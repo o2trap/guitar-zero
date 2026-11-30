@@ -19,6 +19,8 @@ const LETTER_PC: Record<string, number> = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, 
 export const HARTE_SHORTHAND_TO_QUALITY: Readonly<Record<string, string>> = {
   maj: '',
   min: 'm',
+  major: '',
+  minor: 'm',
   dim: 'dim',
   aug: 'aug',
   maj7: 'maj7',

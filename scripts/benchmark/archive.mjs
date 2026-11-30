@@ -21,6 +21,8 @@ const run = promisify(execFile);
 const MB = 1048576;
 /** Download the whole archive instead of Range reads when we need more than this share of it. */
 const FULL_DOWNLOAD_SHARE = 0.35;
+/** Zips up to this size are simply downloaded (and kept) instead of being read with Range requests. */
+const LIST_DOWNLOAD_MAX_MB = 8;
 
 export function archiveKind(key) {
   if (/\.zip$/i.test(key)) return 'zip';
@@ -100,9 +102,11 @@ export class ArchiveSource {
   }
 
   /**
-   * Make the archive readable: cached copy, temp full download, or remote Range access.
-   * `preferFull`: the caller needs a large share of the archive, so one download beats many Range
-   * requests (only when the size is under BENCH_FULL_DOWNLOAD_MAX_MB).
+   * Make the archive readable: cached copy, full download, or remote Range access.
+   * Zips are listed and read with Range requests so only the members we need are fetched; the
+   * whole archive is downloaded only when it is tiny (<= LIST_DOWNLOAD_MAX_MB), when the caller
+   * needs a large share of it (`preferFull`), or when the server ignores Range. Downloads up to
+   * keepArchiveMaxMB stay in the cache; bigger ones go to a temp dir and are deleted on close().
    */
   async ensureOpen({ preferFull = false } = {}) {
     if (this.mode === 'local') return;
@@ -114,15 +118,14 @@ export class ArchiveSource {
       return;
     }
     if (this.kind === 'unsupported') throw new Error(`${this.file.key}: archive format not supported by the benchmark (zip, tar, tar.gz only)`);
-    if (sizeMB <= this.policy.keepArchiveMaxMB) {
-      await this.downloadTo(kept);
-      this.localPath = kept;
-      this.mode = 'local';
-      return;
-    }
-    const canFull = sizeMB <= this.policy.fullDownloadMaxMB;
     const full = async () => {
-      if (!canFull) {
+      if (sizeMB <= this.policy.keepArchiveMaxMB) {
+        await this.downloadTo(kept);
+        this.localPath = kept;
+        this.mode = 'local';
+        return;
+      }
+      if (sizeMB > this.policy.fullDownloadMaxMB) {
         throw new Error(
           `${this.file.key} is ${this.lib.formatBytes(this.file.size)}, above BENCH_FULL_DOWNLOAD_MAX_MB=${this.policy.fullDownloadMaxMB}, ` +
             `and ${this.kind === 'zip' ? 'the server does not allow Range requests' : 'only zip archives can be read with Range requests'}. ` +
@@ -134,7 +137,8 @@ export class ArchiveSource {
       await this.downloadTo(this.localPath);
       this.mode = 'local';
     };
-    if (this.kind !== 'zip' || (preferFull && canFull)) return full();
+    if (this.kind !== 'zip' || sizeMB <= LIST_DOWNLOAD_MAX_MB) return full();
+    if (preferFull && sizeMB <= this.policy.fullDownloadMaxMB) return full();
     if (this.mode === 'remote') return;
     if (this.policy.offline) throw new Error(`--offline: ${this.file.key} is needed but not cached`);
     try {
@@ -217,6 +221,8 @@ export class ArchiveSource {
             done++;
           },
           {
+            // Requests are throttled (~1/s), so reading a few MB of unneeded bytes beats another request.
+            maxGap: 8 * MB,
             onGroup: (g, i, n) => {
               if (this.mode === 'remote' && (i % 10 === 0 || i === n - 1)) {
                 this.log(`[bench]   ${this.file.key}: range request ${i + 1}/${n} (${g.entries.length} member(s), ${this.lib.formatBytes(g.end - g.start)}), ${done}/${missing.length} extracted`);

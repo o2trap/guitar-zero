@@ -209,39 +209,151 @@ function closeSegments(starts: Array<{ start: number; end: number | null; label:
   return out;
 }
 
+export interface ArffChordColumns {
+  start: number;
+  /** -1 when absent. */
+  end: number;
+  dur: number;
+  /** Single chord-label column, or -1 when root + type columns are used. */
+  label: number;
+  root: number;
+  type: number;
+}
+
+const START_RE = /start|onset|time|begin/i;
+const NOT_START_RE = /end|offset|stop|dur|length/i;
+
 /**
- * Chord segments from an ARFF table. Columns are found by name: start (start/onset/time/begin),
- * end (end/offset/stop) or duration (dur/length), and the label (chord/label/value/name/symbol, or
- * root + type/quality columns, or the first string/nominal column).
+ * Columns holding chord labels and their times. With `requireChord`, only attributes whose NAME
+ * contains "chord" count as labels (header-driven detection in files that also hold beats, onsets
+ * or segments); without it, label/value/name/symbol or the first string column are accepted too.
+ * Returns null when no label column is found.
  */
-export function arffToSegments(arff: Arff, fileName = 'ARFF'): LabeledSegment[] {
+export function findArffChordColumns(arff: Arff, requireChord = false): ArffChordColumns | null {
   const a = arff.attributes;
-  const describe = () => `${fileName}: relation "${arff.relation}", attributes [${a.map((x) => `${x.name}:${x.type}`).join(', ')}], first row [${(arff.rows[0] ?? []).join(', ')}]`;
-  let startI = a.findIndex((x) => /start|onset|time|begin|position|^sec/i.test(x.name) && !/end|offset|stop|dur|length/i.test(x.name) && isNumericType(x.type));
-  if (startI < 0) startI = a.findIndex((x) => isNumericType(x.type));
-  const endI = findAttr(a, /end|offset|stop/i, true);
-  const durI = findAttr(a, /dur|length/i, true);
-  const rootI = findAttr(a, /root/i, false);
-  const typeI = findAttr(a, /type|quality|kind|shorthand/i, false);
-  let labelI = findAttr(a, /chord|label|value|name|symbol/i, false);
-  if (labelI < 0 && !(rootI >= 0 && typeI >= 0)) labelI = a.findIndex((x) => !isNumericType(x.type));
-  if (startI < 0 || (labelI < 0 && !(rootI >= 0 && typeI >= 0))) {
-    throw new Error(`cannot find start-time and chord-label columns. ${describe()}`);
+  const idx = (pred: (x: ArffAttribute, i: number) => boolean) => a.findIndex(pred);
+  const chordIdx = a.map((x, i) => (/chord/i.test(x.name) ? i : -1)).filter((i) => i >= 0);
+  let label = -1;
+  let root = -1;
+  let type = -1;
+  if (chordIdx.length) {
+    root = chordIdx.find((i) => /root/i.test(a[i].name)) ?? -1;
+    type = chordIdx.find((i) => /type|quality|kind|shorthand/i.test(a[i].name)) ?? -1;
+    if (root < 0 || type < 0) {
+      root = type = -1;
+      label = chordIdx.find((i) => !isNumericType(a[i].type) && !/time|start|onset|end|dur|length|conf/i.test(a[i].name)) ?? chordIdx[0];
+    }
+  } else if (requireChord) return null;
+  else {
+    root = findAttr(a, /root/i, false);
+    type = findAttr(a, /type|quality|kind|shorthand/i, false);
+    if (root < 0 || type < 0) {
+      root = type = -1;
+      label = findAttr(a, /label|value|name|symbol/i, false);
+      if (label < 0) label = idx((x) => !isNumericType(x.type));
+      if (label < 0) return null;
+    }
   }
+  const used = new Set([label, root, type]);
+  const numeric = (x: ArffAttribute, i: number) => isNumericType(x.type) && !used.has(i);
+  let start = idx((x, i) => numeric(x, i) && START_RE.test(x.name) && !NOT_START_RE.test(x.name));
+  if (start < 0) start = idx((x, i) => numeric(x, i) && /position|^sec/i.test(x.name) && !NOT_START_RE.test(x.name));
+  if (start < 0) start = idx((x, i) => numeric(x, i) && !NOT_START_RE.test(x.name));
+  if (start < 0) return null;
+  const end = idx((x, i) => numeric(x, i) && i !== start && /end|offset|stop/i.test(x.name));
+  const dur = idx((x, i) => numeric(x, i) && i !== start && /dur|length/i.test(x.name));
+  return { start, end, dur, label, root, type };
+}
+
+/** "C_maj", "C maj7", "Bb-min" -> "C:maj", "C:maj7", "Bb:min" (Harte-style separator); other text unchanged. */
+export function normalizeChordLabel(raw: string): string {
+  const s = raw.trim();
+  const m = /^([A-Ga-g][#b♯♭]?)[\s_-]+([A-Za-z0-9()#b,]+)$/.exec(s);
+  return m ? `${m[1][0].toUpperCase()}${m[1].slice(1)}:${m[2]}` : s;
+}
+
+/** Merge neighbouring segments with the same label (per-beat rows -> chord segments). */
+export function mergeSameLabel(segs: readonly LabeledSegment[]): LabeledSegment[] {
+  const out: LabeledSegment[] = [];
+  for (const s of segs) {
+    const last = out[out.length - 1];
+    if (last && last.label === s.label && s.start <= last.end + 1e-6) last.end = Math.max(last.end, s.end);
+    else out.push({ ...s });
+  }
+  return out;
+}
+
+/** One-line description of an ARFF table, for error messages. */
+export function describeArff(arff: Arff, fileName = 'ARFF'): string {
+  return `${fileName}: relation "${arff.relation}", attributes [${arff.attributes.map((x) => `${x.name}:${x.type}`).join(', ')}], first row [${(arff.rows[0] ?? []).join(', ')}]`;
+}
+
+/** The @relation / @attribute lines of an ARFF file (for logs). */
+export function arffHeaderLines(text: string): string[] {
+  const out: string[] = [];
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (/^@data/i.test(line)) break;
+    if (/^@(relation|attribute)/i.test(line)) out.push(line);
+  }
+  return out;
+}
+
+/**
+ * Chord segments from an ARFF table. Columns are found by name (see findArffChordColumns): per-row
+ * start times (start/onset/time/begin), ends from an end or duration column or else from the next
+ * row's start, and a chord label (or root + type). Consecutive rows with the same chord are merged,
+ * so per-beat tables become chord segments.
+ */
+export function arffToSegments(arff: Arff, fileName = 'ARFF', requireChord = false): LabeledSegment[] {
+  const c = findArffChordColumns(arff, requireChord);
+  if (!c) throw new Error(`cannot find start-time and chord-label columns. ${describeArff(arff, fileName)}`);
   const starts: Array<{ start: number; end: number | null; label: string }> = [];
   for (const r of arff.rows) {
-    const start = Number(r[startI]);
+    const start = Number(r[c.start]);
     if (!Number.isFinite(start)) continue;
     let end: number | null = null;
-    if (endI >= 0 && endI !== startI) end = Number(r[endI]);
-    else if (durI >= 0) end = start + Number(r[durI]);
+    if (c.end >= 0) end = Number(r[c.end]);
+    else if (c.dur >= 0) end = start + Number(r[c.dur]);
     if (end !== null && !Number.isFinite(end)) end = null;
-    const label = labelI >= 0 ? r[labelI] : `${r[rootI]}:${r[typeI]}`;
-    if (label === undefined || label === '?') continue;
-    starts.push({ start, end, label: label.trim() || 'X' });
+    const label = c.label >= 0 ? r[c.label] : r[c.root] === undefined ? undefined : `${r[c.root]}:${r[c.type]}`;
+    if (label === undefined || label === '?' || label === '') continue;
+    starts.push({ start, end, label: normalizeChordLabel(label) || 'X' });
   }
-  if (!starts.length) throw new Error(`no usable rows. ${describe()}`);
-  return closeSegments(starts);
+  if (!starts.length) throw new Error(`no usable rows. ${describeArff(arff, fileName)}`);
+  return mergeSameLabel(closeSegments(starts));
+}
+
+export interface ArffChordSource {
+  segments: LabeledSegment[];
+  /** File the chords came from. */
+  file: string;
+  /** Names of the chosen columns. */
+  columns: string;
+}
+
+/**
+ * Header-driven: among a track's annotation files (e.g. AAM's beatinfo / onsets / segments ARFFs),
+ * use the first whose header has an attribute named like "chord". Throws, with every file's
+ * header, when none does.
+ */
+export function chordsFromAnnotationFiles(files: ReadonlyArray<{ name: string; text: string }>, trackId = 'track'): ArffChordSource {
+  const headers: string[] = [];
+  for (const f of files) {
+    if (/\.arff$/i.test(f.name) || /^\s*(%.*\n\s*)*@relation/i.test(f.text)) {
+      const arff = parseArff(f.text);
+      const c = findArffChordColumns(arff, true);
+      if (c) {
+        const n = (i: number) => (i >= 0 ? arff.attributes[i].name : '-');
+        const columns = c.label >= 0 ? `time=${n(c.start)} end=${n(c.end)} dur=${n(c.dur)} chord=${n(c.label)}` : `time=${n(c.start)} end=${n(c.end)} dur=${n(c.dur)} root=${n(c.root)} type=${n(c.type)}`;
+        return { segments: arffToSegments(arff, f.name, true), file: f.name, columns };
+      }
+      headers.push(`${f.name}: ${arffHeaderLines(f.text).join(' | ')}`);
+    } else if (/chord/i.test(f.name)) {
+      return { segments: parseChordAnnotation(f.name, f.text), file: f.name, columns: '(text)' };
+    } else headers.push(`${f.name}: (not ARFF) ${f.text.split(/\r?\n/).slice(0, 3).join(' / ').slice(0, 200)}`);
+  }
+  throw new Error(`${trackId}: no annotation file has a chord attribute. Headers:\n  ${headers.join('\n  ') || '(no annotation files)'}`);
 }
 
 // ---------------------------------------------------------------------------------------------

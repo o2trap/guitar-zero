@@ -5,10 +5,20 @@
 import { describe, expect, it } from 'vitest';
 import jamsText from '../../scripts/benchmark/fixtures/guitarset-tiny.jams?raw';
 import recordFixture from '../../scripts/benchmark/fixtures/zenodo-record.json';
+import aamBeatinfo from '../../scripts/benchmark/fixtures/aam-beatinfo.arff?raw';
+import aamSegments from '../../scripts/benchmark/fixtures/aam-segments.arff?raw';
+import aamOnsets from '../../scripts/benchmark/fixtures/aam-onsets.arff?raw';
 import { parseEvalLabel, parseLab, type Wcsr } from './evalMetrics';
 import {
+  arffHeaderLines,
   arffToSegments,
   assertLicense,
+  chordsFromAnnotationFiles,
+  fileKind,
+  findArffChordColumns,
+  mergeSameLabel,
+  normalizeChordLabel,
+  UNNEEDED_ARCHIVE_RE,
   auditLabels,
   checkMinMajmin,
   crc32,
@@ -145,6 +155,73 @@ describe('benchmark: JAMS -> .lab', () => {
       parseEvalLabel,
     );
     expect(a).toMatchObject({ total: 5, noChord: 1, excludedMajmin: 2, unparseable: 1, unparseableExamples: ['X'] });
+  });
+});
+
+describe('benchmark: AAM header-driven chords', () => {
+  it('turns a per-beat table with a chord column into merged chord segments', () => {
+    expect(arffHeaderLines(aamBeatinfo)).toEqual([
+      "@RELATION 'Beat info'",
+      "@ATTRIBUTE 'Onset Time (s)' NUMERIC",
+      "@ATTRIBUTE 'Bar' NUMERIC",
+      "@ATTRIBUTE 'Beat Position' NUMERIC",
+      "@ATTRIBUTE 'Chord' STRING",
+    ]);
+    const cols = findArffChordColumns(parseArff(aamBeatinfo), true);
+    expect(cols).toMatchObject({ start: 0, label: 3, end: -1, dur: -1 });
+    expect(arffToSegments(parseArff(aamBeatinfo), 'b', true)).toEqual([
+      { start: 0, end: 2, label: 'C:maj' },
+      { start: 2, end: 3, label: 'A:min' },
+      { start: 3, end: 3.5, label: 'F:maj7' },
+      { start: 3.5, end: 4, label: 'G:7' },
+    ]);
+  });
+
+  it('reads a segment table with start + duration and "C_maj"-style names', () => {
+    expect(arffToSegments(parseArff(aamSegments), 's', true)).toEqual([
+      { start: 0, end: 2, label: 'C:maj' },
+      { start: 2, end: 3, label: 'A:min' },
+      { start: 3, end: 3.5, label: 'F:maj7' },
+      { start: 3.5, end: 4, label: 'G:7' },
+    ]);
+  });
+
+  it('picks the file whose header has a chord attribute', () => {
+    const fromBeats = chordsFromAnnotationFiles([
+      { name: '0001_onsets.arff', text: aamOnsets },
+      { name: '0001_beatinfo.arff', text: aamBeatinfo },
+      { name: '0001_segments.arff', text: aamSegments },
+    ]);
+    expect(fromBeats.file).toBe('0001_beatinfo.arff');
+    expect(fromBeats.columns).toBe('time=Onset Time (s) end=- dur=- chord=Chord');
+    expect(fromBeats.segments).toHaveLength(4);
+    const fromSegments = chordsFromAnnotationFiles([
+      { name: '0001_onsets.arff', text: aamOnsets },
+      { name: '0001_segments.arff', text: aamSegments },
+    ]);
+    expect(fromSegments.columns).toBe('time=Start end=- dur=Duration chord=ChordName');
+  });
+
+  it('prints every header when no file has chords', () => {
+    expect(() => chordsFromAnnotationFiles([{ name: '0001_onsets.arff', text: aamOnsets }], 'AAM track 0001')).toThrow(
+      /AAM track 0001: no annotation file has a chord attribute. Headers:\n {2}0001_onsets\.arff: @RELATION onsets \| @ATTRIBUTE 'Onset Time' NUMERIC \| @ATTRIBUTE Instrument STRING/,
+    );
+  });
+
+  it('normalises separators and merges repeated labels', () => {
+    expect(normalizeChordLabel('C_maj')).toBe('C:maj');
+    expect(normalizeChordLabel('bb min7')).toBe('Bb:min7');
+    expect(normalizeChordLabel('A:min')).toBe('A:min');
+    expect(normalizeChordLabel('N')).toBe('N');
+    expect(harteToVocab('C:major')).toBe('C');
+    expect(mergeSameLabel([
+      { start: 0, end: 1, label: 'C' },
+      { start: 1, end: 2, label: 'C' },
+      { start: 2.5, end: 3, label: 'C' },
+    ])).toEqual([
+      { start: 0, end: 2, label: 'C' },
+      { start: 2.5, end: 3, label: 'C' },
+    ]);
   });
 });
 
@@ -330,22 +407,38 @@ describe('benchmark: Zenodo records and dataset layout', () => {
     expect(() => matchGuitarSet(['a/x.jams'], ['b/y.wav'])).toThrow(/\.jams files \(1\): a\/x\.jams\n {2}audio files \(1\): b\/y\.wav/);
   });
 
-  it('pairs numbered mixes with chord annotations (AAM-style) and explains failures', () => {
+  it('pairs numbered mixes with all their annotation files (AAM layout) and explains failures', () => {
     expect(trackIdOf('AAM/0001_mix.flac')).toBe('0001');
     expect(trackIdOf('annotations/0042/chords.arff')).toBe('0042');
     expect(trackIdOf('readme.txt')).toBeNull();
-    const pairs = matchNumberedTracks([
-      { path: 'mixes/0001_mix.flac', source: 'mix.zip' },
-      { path: 'mixes/0002_mix.flac', source: 'mix.zip' },
-      { path: 'stems/0001_bass.flac', source: 'stems.zip' },
-      { path: 'ann/0001_chords.arff', source: 'ann.zip' },
-      { path: 'ann/0001_beatinfo.arff', source: 'ann.zip' },
-      { path: 'ann/0003_chords.arff', source: 'ann.zip' },
+    const tracks = matchNumberedTracks([
+      { path: '0001_mix.flac', source: '0001-1000-audio-mixes.zip' },
+      { path: '0002_mix.flac', source: '0001-1000-audio-mixes.zip' },
+      { path: '0001_segments.arff', source: '0001-1000-annotations-v1.1.0.zip' },
+      { path: '0001_beatinfo.arff', source: '0001-1000-annotations-v1.1.0.zip' },
+      { path: '0001_onsets.arff', source: '0001-1000-annotations-v1.1.0.zip' },
+      { path: '0003_beatinfo.arff', source: '0001-1000-annotations-v1.1.0.zip' },
     ]);
-    expect(pairs).toEqual([{ id: '0001', audio: { path: 'mixes/0001_mix.flac', source: 'mix.zip' }, annotation: { path: 'ann/0001_chords.arff', source: 'ann.zip' } }]);
+    expect(tracks).toHaveLength(1);
+    expect(tracks[0].id).toBe('0001');
+    expect(tracks[0].audio.path).toBe('0001_mix.flac');
+    expect(tracks[0].annotations.map((c) => c.path)).toEqual(['0001_beatinfo.arff', '0001_onsets.arff', '0001_segments.arff']);
+    // A file named "chord" goes first.
+    const withChord = matchNumberedTracks([
+      { path: 'm/0001_mix.flac', source: 'a' },
+      { path: 'x/0001_beatinfo.arff', source: 'a' },
+      { path: 'x/0001_chords.lab', source: 'a' },
+    ]);
+    expect(withChord[0].annotations[0].path).toBe('x/0001_chords.lab');
     expect(() => matchNumberedTracks([{ path: 'x/0001.flac', source: 'a.zip' }, { path: 'x/0002_key.arff', source: 'a.zip' }])).toThrow(
-      /found 1 mix audio files \(1 track ids\) and 0 chord annotation files.*by extension: flac=1, arff=1/s,
+      /found 1 mix audio files \(1 track ids\) and 1 numbered annotation files \(1 track ids\) but no track has both.*by extension: flac=1, arff=1/s,
     );
+  });
+
+  it('skips archives the benchmark does not need', () => {
+    expect(['0001-1000-midis.zip', '0001-1000-audio-multitracks.zip', 'stems.zip'].every((k) => UNNEEDED_ARCHIVE_RE.test(k))).toBe(true);
+    expect(['0001-1000-annotations-v1.1.0.zip', '0001-1000-audio-mixes.zip', 'info.zip'].some((k) => UNNEEDED_ARCHIVE_RE.test(k))).toBe(false);
+    expect(fileKind('AAM/0042_beatinfo.arff')).toBe('#_beatinfo.arff');
   });
 
   it('draws the same seeded subset every time', () => {

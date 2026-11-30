@@ -75,12 +75,19 @@ and DOI under every result.
 - 3,000 full-band tracks rendered from generated scores, with chord annotations.
 - **Used:** a fixed subset of **100 mixes**, drawn with seed 1 from all tracks that have both a mix
   and a chord annotation. The same seed gives the same subset on every machine.
-- Layout handling is heuristic, because the archives are large and we do not hard-code their
-  structure. The script lists every archive (big zips are read in place with HTTP Range requests,
-  not downloaded), finds the full mix by its name (`*mix*` audio) and the chord file by its name
-  (`*chord*` with a text extension). It pairs the two by track number. Chord files may be ARFF, `.lab`,
-  CSV/TSV or JAMS. ARFF columns are found by name (start/onset/time, end/offset or duration,
-  chord/label, or root + type).
+- **Layout** (confirmed from the first CI run): `NNNN-NNNN-annotations-v1.1.0.zip` holds
+  `NNNN_beatinfo.arff`, `NNNN_onsets.arff` and `NNNN_segments.arff` for every track, and
+  `NNNN-NNNN-audio-mixes.zip` holds `NNNN_mix.flac`. Mixes and annotation files are paired by track
+  number. The `*-midis.zip` and `*-audio-multitracks.zip` archives are never read. `info.zip` is
+  only listed (member names, plus the first lines of any text files) in the log.
+- No file is named after chords, so **the chord source is found from the ARFF headers**: every
+  run logs the `@relation`/`@attribute` lines of track 0001's annotation files, then picks the
+  file type that has an attribute whose name contains "chord", with a time/onset column. For the
+  subset it fetches only that file type. Per-beat rows become segments that run to the next row,
+  and repeated labels are merged. Segment rows use their end or duration column. If no file has a
+  chord attribute, the run fails and prints every header.
+- Big zips are read in place with HTTP Range requests, so only the subset's files are
+  downloaded. ARFF, `.lab`, CSV/TSV and JAMS readers live in `scripts/benchmark/annotations.ts`.
 - Caveats: the music is synthetic, so the results don't carry over to commercial recordings one-to-one.
 
 ## Running it
@@ -166,7 +173,9 @@ The script tries to fail with enough context to fix it from the log alone:
 - **Layout not recognised**: the error lists the files it found: counts per extension and per
   archive, names containing "chord" and "mix", and the first entries. For GuitarSet the
   expected names are in `scripts/benchmark/layout.ts` (`pickGuitarSetArchives`,
-  `matchGuitarSet`). For AAM, adjust `matchNumberedTracks` / `trackIdOf`.
+  `matchGuitarSet`). For AAM, adjust `matchNumberedTracks` / `trackIdOf` /
+  `UNNEEDED_ARCHIVE_RE`. The AAM annotation schema (ARFF headers of track 0001) is printed on every
+  run; chord columns are chosen in `findArffChordColumns` (`annotations.ts`).
 - **Annotations unreadable**: the error shows the ARFF attributes and first row, or the first lines
   of the file. Also printed: the first parsed annotation, how much annotated time could not be
   read, and examples of unreadable labels (parsers: `scripts/benchmark/annotations.ts`).

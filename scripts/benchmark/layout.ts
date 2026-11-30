@@ -121,38 +121,59 @@ export function describeListing(cands: readonly Candidate[]): string {
 
 const shortestFirst = (a: Candidate, b: Candidate) => basename(a.path).length - basename(b.path).length || a.path.localeCompare(b.path);
 
+/** Archives the chord benchmark never needs (MIDI, per-instrument stems). */
+export const UNNEEDED_ARCHIVE_RE = /midi|multitrack|stems?(?![a-z])/i;
+/** Archives with documentation worth listing in the log (README, vocabularies...). */
+export const INFO_ARCHIVE_RE = /info|readme|doc/i;
+
+/** "AAM/0001_beatinfo.arff" -> "#_beatinfo.arff": the per-track file kind, track number masked. */
+export function fileKind(path: string): string {
+  return basename(path).replace(/\d{3,6}/, '#');
+}
+
+export interface TrackFiles {
+  id: string;
+  audio: Candidate;
+  /** Every annotation-type file of the track; names containing "chord" first. */
+  annotations: Candidate[];
+}
+
 /**
- * Pair each track's full mix with its chord annotation. Mix: audio whose name contains "mix" (or, if
- * there is none at all, audio named by the bare track number). Chords: annotation-type file whose
- * name contains "chord".
+ * Pair each track's full mix with its annotation files. Mix: audio whose name contains "mix" (or,
+ * if there is none at all, audio named by the bare track number). Annotations: every file with an
+ * annotation extension and the same track number; which one holds the chords is decided later
+ * from the file contents (ARFF headers), because AAM keeps chords inside beat/segment tables.
  */
-export function matchNumberedTracks(cands: readonly Candidate[], datasetName = 'AAM'): Pair<Candidate>[] {
+export function matchNumberedTracks(cands: readonly Candidate[], datasetName = 'AAM'): TrackFiles[] {
   const clean = cands.filter((c) => !isJunk(c.path));
   let mixes = clean.filter((c) => AUDIO_EXT_RE.test(c.path) && /mix/i.test(basename(c.path)));
   if (!mixes.length) mixes = clean.filter((c) => AUDIO_EXT_RE.test(c.path) && /^\d{3,6}$/.test(stem(c.path)));
-  const chords = clean.filter((c) => ANNOTATION_EXT_RE.test(c.path) && /chord/i.test(c.path));
-  const best = (list: Candidate[]) => {
-    const m = new Map<string, Candidate>();
-    for (const c of [...list].sort(shortestFirst)) {
-      const id = trackIdOf(c.path);
-      if (id && !m.has(id)) m.set(id, c);
-    }
-    return m;
-  };
-  const mixById = best(mixes);
-  const chordById = best(chords);
-  const pairs: Pair<Candidate>[] = [];
-  for (const [id, mix] of mixById) {
-    const ch = chordById.get(id);
-    if (ch) pairs.push({ id, audio: mix, annotation: ch });
+  const annotations = clean.filter((c) => ANNOTATION_EXT_RE.test(c.path) && trackIdOf(c.path));
+  const mixById = new Map<string, Candidate>();
+  for (const c of [...mixes].sort(shortestFirst)) {
+    const id = trackIdOf(c.path);
+    if (id && !mixById.has(id)) mixById.set(id, c);
   }
-  if (!pairs.length) {
+  const annById = new Map<string, Candidate[]>();
+  for (const c of annotations) {
+    const id = trackIdOf(c.path)!;
+    if (!annById.has(id)) annById.set(id, []);
+    annById.get(id)!.push(c);
+  }
+  const tracks: TrackFiles[] = [];
+  for (const [id, mix] of mixById) {
+    const anns = annById.get(id);
+    if (!anns) continue;
+    anns.sort((a, b) => Number(/chord/i.test(b.path)) - Number(/chord/i.test(a.path)) || a.path.localeCompare(b.path));
+    tracks.push({ id, audio: mix, annotations: anns });
+  }
+  if (!tracks.length) {
     throw new Error(
-      `${datasetName} layout: found ${mixes.length} mix audio files (${mixById.size} track ids) and ${chords.length} chord annotation files ` +
-        `(${chordById.size} track ids) but no track has both.\n${describeListing(clean)}`,
+      `${datasetName} layout: found ${mixes.length} mix audio files (${mixById.size} track ids) and ${annotations.length} numbered annotation files ` +
+        `(${annById.size} track ids) but no track has both.\n${describeListing(clean)}`,
     );
   }
-  return pairs.sort((x, y) => x.id.localeCompare(y.id));
+  return tracks.sort((x, y) => x.id.localeCompare(y.id));
 }
 
 // ---------------------------------------------------------------------------------------------

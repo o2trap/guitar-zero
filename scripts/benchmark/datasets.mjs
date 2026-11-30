@@ -129,11 +129,35 @@ export async function prepareGuitarSet(ctx) {
 // AAM
 // -------------------------------------------------------------------------------------------------
 
+/** Log the members of documentation archives (info.zip) and the start of any text files in them. */
+async function logInfoArchives(ctx, record) {
+  const { lib } = ctx;
+  for (const f of record.files.filter((x) => archiveKind(x.key) === 'zip' && lib.INFO_ARCHIVE_RE.test(x.key) && !lib.UNNEEDED_ARCHIVE_RE.test(x.key))) {
+    const src = source(ctx, f);
+    try {
+      const members = await src.list();
+      ctx.log(`[bench] ${f.key}: ${members.length} members: ${members.join(', ')}`);
+      const texts = members.filter((m) => /\.(txt|md|conf|csv|json)$/i.test(m)).slice(0, 6);
+      if (!texts.length || f.size > 64 * 1048576) continue;
+      const paths = await src.extract(texts);
+      for (const m of texts) {
+        const lines = (await readText(paths.get(m))).split(/\r?\n/).filter((l) => l.trim()).slice(0, 25);
+        ctx.log(`[bench]   ${m} (first ${lines.length} lines):\n${lines.map((l) => `      ${l.slice(0, 200)}`).join('\n')}`);
+      }
+    } catch (e) {
+      ctx.warn(`could not read ${f.key}: ${e.message}`);
+    } finally {
+      await src.close();
+    }
+  }
+}
+
 export async function prepareAam(ctx) {
   const { lib, record, opts } = ctx;
   const sources = new Map();
   const cands = [];
   const skipped = [];
+  const unneeded = [];
   try {
     for (const f of record.files) {
       const kind = archiveKind(f.key);
@@ -141,55 +165,79 @@ export async function prepareAam(ctx) {
         skipped.push(f.key);
         continue;
       }
-      // Loose files only matter if they could be audio or chord annotations.
+      if (lib.UNNEEDED_ARCHIVE_RE.test(f.key) || lib.INFO_ARCHIVE_RE.test(f.key)) {
+        unneeded.push(f.key);
+        continue;
+      }
+      // Loose files only matter if they could be audio or annotations.
       if (kind === 'file' && !(lib.AUDIO_EXT_RE.test(f.key) || lib.ANNOTATION_EXT_RE.test(f.key))) continue;
       const src = source(ctx, f);
       sources.set(f.key, src);
       for (const path of await src.list()) cands.push({ path, source: f.key });
     }
+    if (unneeded.length) ctx.log(`[bench] AAM: not reading ${unneeded.join(', ')} (MIDI / multitracks; info archives are only listed below)`);
     if (skipped.length) ctx.warn(`AAM: skipped files in unsupported archive formats: ${skipped.join(', ')}`);
+    await logInfoArchives(ctx, record);
     ctx.group('AAM layout');
     ctx.log(lib.describeListing(cands));
     ctx.endGroup();
-    const pairs = lib.matchNumberedTracks(cands, 'AAM');
-    const chosen = lib.seededSample(pairs, opts.limit, opts.seed, (p) => p.id);
-    ctx.log(`[bench] AAM: ${pairs.length} tracks with a mix + chord annotation; using ${chosen.length} (limit ${opts.limit || 'all'}, seed ${opts.seed})`);
-    ctx.log(`[bench] AAM: e.g. track ${chosen[0].id}: mix ${chosen[0].audio.source}:${chosen[0].audio.path}, chords ${chosen[0].annotation.source}:${chosen[0].annotation.path}`);
 
-    // Extract grouped by source archive.
+    const tracks = lib.matchNumberedTracks(cands, 'AAM');
+    const chosen = lib.seededSample(tracks, opts.limit, opts.seed, (p) => p.id);
+    ctx.log(`[bench] AAM: ${tracks.length} tracks with a mix + annotation files; using ${chosen.length} (limit ${opts.limit || 'all'}, seed ${opts.seed})`);
+
+    // Extract members, grouped by archive; returns `${source}\0${path}` -> local path.
     const local = new Map();
-    const bySource = new Map();
-    for (const p of chosen) {
-      for (const c of [p.audio, p.annotation]) {
+    const fetchMembers = async (cs) => {
+      const bySource = new Map();
+      for (const c of cs) {
+        if (local.has(`${c.source}\u0000${c.path}`)) continue;
         if (!bySource.has(c.source)) bySource.set(c.source, []);
         bySource.get(c.source).push(c.path);
       }
+      for (const [key, members] of bySource) {
+        const paths = await sources.get(key).extract([...new Set(members)]);
+        for (const [m, path] of paths) local.set(`${key}\u0000${m}`, path);
+      }
+    };
+    const readFiles = async (cs) => Promise.all(cs.map(async (c) => ({ name: c.path, text: await readText(local.get(`${c.source}\u0000${c.path}`)) })));
+
+    // 1. Schema probe: every annotation file of track 0001 (or the first track), headers logged each run.
+    const probe = tracks.find((t) => t.id === '0001') ?? tracks[0];
+    await fetchMembers(probe.annotations);
+    const probeFiles = await readFiles(probe.annotations);
+    ctx.log(`[bench] AAM: annotation schema of track ${probe.id}:`);
+    for (const f of probeFiles) {
+      const header = /\.arff$/i.test(f.name) ? lib.arffHeaderLines(f.text) : f.text.split(/\r?\n/).slice(0, 3);
+      ctx.log(`[bench]   ${f.name}:\n${header.map((l) => `      ${l}`).join('\n')}`);
     }
-    for (const [key, members] of bySource) {
-      const paths = await sources.get(key).extract(members);
-      for (const [m, path] of paths) local.set(`${key}\u0000${m}`, path);
-      await sources.get(key).close();
-    }
+    const probeChords = lib.chordsFromAnnotationFiles(probeFiles, `AAM track ${probe.id}`); // throws with all headers
+    const chordKind = lib.fileKind(probeChords.file);
+    ctx.log(`[bench] AAM: chords come from "${chordKind}" files (columns: ${probeChords.columns}); track ${probe.id}: ${probeChords.segments.length} segments: ` +
+      probeChords.segments.slice(0, 8).map((s) => `${s.start.toFixed(2)}-${s.end.toFixed(2)} ${s.label}`).join(' | '));
+
+    // 2. For the subset, fetch only that kind of file (all annotation files if a track lacks it) + the mixes.
+    const annFor = (t) => {
+      const same = t.annotations.filter((c) => lib.fileKind(c.path) === chordKind);
+      return same.length ? same : t.annotations;
+    };
+    await fetchMembers(chosen.flatMap(annFor));
+    await fetchMembers(chosen.map((t) => t.audio));
+    for (const s of sources.values()) await s.close();
 
     const items = [];
     const parseErrors = [];
-    let shown = false;
-    for (const p of chosen) {
-      const annPath = local.get(`${p.annotation.source}\u0000${p.annotation.path}`);
+    for (const t of chosen) {
       let segs;
       try {
-        segs = lib.parseChordAnnotation(p.annotation.path, await readText(annPath));
+        segs = lib.chordsFromAnnotationFiles(await readFiles(annFor(t)), `track ${t.id}`).segments;
       } catch (e) {
-        parseErrors.push({ id: p.id, error: `annotation ${p.annotation.path}: ${e.message}` });
+        parseErrors.push({ id: t.id, error: e.message });
         continue;
       }
-      if (!shown) {
-        shown = true;
-        ctx.log(`[bench] AAM: first annotation ${p.annotation.path}: ${segs.length} segments; ${segs.slice(0, 8).map((s) => `${s.start.toFixed(2)}-${s.end.toFixed(2)} ${s.label}`).join(' | ')}`);
-      }
       items.push({
-        id: p.id,
-        audioPath: local.get(`${p.audio.source}\u0000${p.audio.path}`),
+        id: t.id,
+        audioPath: local.get(`${t.audio.source}\u0000${t.audio.path}`),
         references: { primary: segs },
         primary: 'primary',
         annotationEnd: annotationEnd(segs),
@@ -199,18 +247,20 @@ export async function prepareAam(ctx) {
       throw new Error(`AAM: ${parseErrors.length}/${chosen.length} chord annotations could not be read. First: ${parseErrors[0].error}`);
     }
     const audit = items.length ? auditReferences(ctx, 'AAM', items) : null;
+    const used = [...new Set(chosen.flatMap((t) => [t.audio.source, ...annFor(t).map((c) => c.source)]))].sort();
     return {
       items,
       preErrors: parseErrors,
       info: {
-        archives: [...bySource.keys()].map((k) => {
+        archives: used.map((k) => {
           const f = record.files.find((x) => x.key === k);
           return { key: f.key, size: f.size, md5: f.md5 };
         }),
-        tracks: pairs.length,
+        tracks: tracks.length,
+        chordSource: { kind: chordKind, columns: probeChords.columns },
         audit,
       },
-      primaryLabel: 'AAM chord annotations',
+      primaryLabel: `AAM chord annotations (${chordKind}, ${probeChords.columns})`,
       title: `AAM: ${chosen.length} full-band mixes (seed ${opts.seed})`,
       notes: [],
     };
