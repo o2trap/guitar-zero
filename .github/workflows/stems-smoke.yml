@@ -1,3 +1,7 @@
+# Stem separation with the REAL model (Demucs htdemucs_6s ONNX, ~285 MB, cached).
+# Runs the browser path's pre/post-processing (src/stems/pipeline.ts, ortRunner.ts, backing.ts)
+# on onnxruntime-node over a synthetic song with a known guitar part, plus one segment through
+# onnxruntime-web's single-threaded WASM build (the browser fallback). See docs/STEMS.md.
 name: Stems smoke
 
 on:
@@ -12,24 +16,80 @@ concurrency:
   group: stems-smoke-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  ORT_NODE_VERSION: 1.31.1
+
 jobs:
-  discover:
+  smoke:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
+
       - run: npm ci
-      - run: npm i --no-save onnxruntime-node@1.31.1
-      - run: python3 -m pip install --quiet onnx
-      - name: Hugging Face metadata + downloads
-        run: node scripts/stems/hf-info.mjs --download "$RUNNER_TEMP/models"
-      - name: Inspect graphs
-        run: find "$RUNNER_TEMP/models" -name '*.onnx' -print0 | xargs -0 -r python3 scripts/stems/inspect_onnx.py
-      - name: Probe with onnxruntime-node
-        run: find "$RUNNER_TEMP/models" -name '*.onnx' -print0 | xargs -0 -r node scripts/stems/probe.mjs
+
+      # Native ORT is only needed here (566 MB), so it is not a devDependency.
+      - name: Install onnxruntime-node (CI only)
+        run: npm i --no-save "onnxruntime-node@$ORT_NODE_VERSION"
+
+      - name: Unit tests (stems)
+        run: npx vitest run src/stems
+
+      - name: Install ffmpeg (if missing)
+        run: |
+          if ! command -v ffmpeg >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq --no-install-recommends ffmpeg
+          fi
+          ffmpeg -hide_banner -version | head -n 1
+
+      - name: Ogg Opus muxer round trip (ffmpeg)
+        run: node scripts/stems/ogg-roundtrip.mjs "$RUNNER_TEMP/ogg"
+
+      - name: Model plan
+        id: plan
+        run: node scripts/stems/fetch-model.mjs --plan
+
+      - name: Restore model cache
+        id: cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ steps.plan.outputs.dir }}
+          key: ${{ steps.plan.outputs.key }}
+
+      - name: Download + verify model (size, sha256)
+        run: node scripts/stems/fetch-model.mjs "${{ steps.plan.outputs.dir }}"
+
+      - name: Save model cache
+        if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ steps.plan.outputs.dir }}
+          key: ${{ steps.plan.outputs.key }}
+
+      - name: Model I/O (names, shapes, sha256)
+        run: node scripts/stems/probe.mjs "${{ steps.plan.outputs.file }}"
+
+      - name: Separation smoke test
+        run: node scripts/stems/smoke.mjs "${{ steps.plan.outputs.file }}" --seconds 20 --wasm --out stems-smoke-out
+
+      - name: Upload audio + report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: stems-smoke
+          path: stems-smoke-out/
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Hugging Face metadata (informative)
+        if: always()
+        continue-on-error: true
+        run: node scripts/stems/hf-info.mjs kramp/htdemucs-6s-webgpu-onnx StemSplitio/htdemucs-6s-onnx | head -n 40
