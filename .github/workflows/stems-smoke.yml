@@ -30,6 +30,6 @@ jobs:
       - name: Hugging Face metadata + downloads
         run: node scripts/stems/hf-info.mjs --download "$RUNNER_TEMP/models"
       - name: Inspect graphs
-        run: find "$RUNNER_TEMP/models" -name '*.onnx' -print0 | xargs -0 -r python3 -I scripts/stems/inspect_onnx.py
+        run: find "$RUNNER_TEMP/models" -name '*.onnx' -print0 | xargs -0 -r python3 scripts/stems/inspect_onnx.py
       - name: Probe with onnxruntime-node
         run: find "$RUNNER_TEMP/models" -name '*.onnx' -print0 | xargs -0 -r node scripts/stems/probe.mjs

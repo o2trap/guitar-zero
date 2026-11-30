@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Print an ONNX model's I/O contract, opset, op histogram and initializer dtypes (CI diagnostics).
 
-Usage: python3 -I scripts/stems/inspect_onnx.py model.onnx [more.onnx ...]
+Usage: python3 scripts/stems/inspect_onnx.py model.onnx [more.onnx ...]
 """
 import collections
 import sys
