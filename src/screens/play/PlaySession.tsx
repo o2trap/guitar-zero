@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { getAudioContext } from '../../audio/sfx';
-import { DIFFICULTY_LABELS, type Difficulty, type SongRecord } from '../../types';
+import { DIFFICULTY_LABELS, type Difficulty, type PlayTrack, type SongRecord } from '../../types';
 import { subscribePad } from '../../ui/gamepad';
 import { prefersReducedMotion, useSettings } from '../../ui/SettingsContext';
 import { PlayEngine, type EngineState, type HudState, type PracticeState } from './engine';
@@ -14,13 +14,27 @@ import { MicInputSource, TapInput, type MicStrum } from './input';
 import type { MicHandle } from './micBridge';
 import { MicChip } from './MicChip';
 import { formatRate } from './rates';
+import { DualRateTransport, mediaTransportForBlob } from './mediaTransport';
 import { BufferTransport, type Transport } from './transport';
 import { Dialog } from '../../ui/Dialog';
 import { WaitingOverlay } from './WaitingOverlay';
-import { openYouTubeTransport } from './youtubePlay';
+import { openSyncedYouTubeTransport, openYouTubeTransport } from './youtubePlay';
 
-/** What the run plays: a decoded file, or a YouTube video (original audio from the embed). */
-export type PlayMedia = { kind: 'buffer'; buffer: AudioBuffer } | { kind: 'youtube'; videoId: string };
+/**
+ * What the run plays.
+ * - buffer: a decoded file. `blob` (the file itself) enables pitch-preserving practice speed;
+ *   `backing` (stage 4) is the guitar-less track, decoded + as a Blob.
+ * - youtube: the embed with its own sound, or (stage 4, `backing` set) the muted embed following
+ *   our backing track.
+ */
+export type PlayMedia =
+  | { kind: 'buffer'; buffer: AudioBuffer; blob?: Blob; backing?: { buffer: AudioBuffer; blob: Blob } }
+  | { kind: 'youtube'; videoId: string; backing?: Blob };
+
+/** Output latency of the shared context: also a fair estimate for a media element on the same device. */
+function outputLatency(ctx: AudioContext | null): () => number {
+  return () => (ctx ? (Number(ctx.outputLatency) || 0) + (Number(ctx.baseLatency) || 0) : 0);
+}
 
 const EMPTY_HUD: HudState = { score: 0, combo: 0, multiplier: 1, crowd: 0.5, zeroMeter: 0, zeroActive: false, current: null, next: null, changeSoon: false };
 
@@ -33,10 +47,16 @@ export function PlaySession({
   onQuit,
   onRestart,
   onFixChords,
+  initialTrack = 'backing',
+  onTrackChange,
 }: {
   song: SongRecord;
   difficulty: Difficulty;
   media: PlayMedia;
+  /** Stage 4: start with the backing (guitar removed) or the original audio, when there is a backing. */
+  initialTrack?: PlayTrack;
+  /** The player toggled the track (remembered for the next run). */
+  onTrackChange?: (t: PlayTrack) => void;
   /** Pause menu "Fix chords": open the chord editor at this song time. */
   onFixChords?: (songTime: number) => void;
   /** Mic mode: a running microphone (owned by the caller). Null = tap mode. */
@@ -64,6 +84,7 @@ export function PlaySession({
     practice: false,
     rates: null,
     pitchPreserved: isVideo,
+    track: null,
   });
   const [loading, setLoading] = useState(isVideo);
   /** A YouTube player error after the video loaded (removed, blocked…): the run can't continue. */
@@ -75,8 +96,8 @@ export function PlaySession({
   const [fatal, setFatal] = useState<string | null>(null);
 
   // Latest callbacks/settings without re-creating the engine.
-  const live = useRef({ onFinish, settings });
-  live.current = { onFinish, settings };
+  const live = useRef({ onFinish, settings, initialTrack });
+  live.current = { onFinish, settings, initialTrack };
 
   useEffect(() => {
     const root = rootRef.current;
@@ -91,17 +112,37 @@ export function PlaySession({
     const videoHost = videoRef.current;
 
     const makeTransport = async (): Promise<Transport> => {
+      const track = live.current.initialTrack;
       if (media.kind === 'buffer') {
         const ctx = getAudioContext();
         if (!ctx) throw new Error('Web Audio is not available in this browser.');
-        return new BufferTransport(ctx, media.buffer, s.musicVolume);
+        const { buffer, blob, backing } = media;
+        // 100%: Web Audio (sample-accurate count-in, mic on the same clock). Below 100%: an
+        // <audio> element with preservesPitch, so practice speed doesn't lower the pitch.
+        return new DualRateTransport(
+          (kind, tr) => {
+            const src = tr === 'backing' ? backing : { buffer, blob };
+            if (!src) return null;
+            if (kind === 'exact') return new BufferTransport(ctx, src.buffer, s.musicVolume);
+            if (!src.blob) return null;
+            return mediaTransportForBlob(src.blob, { duration: src.buffer.duration, volume: s.musicVolume, latencySec: outputLatency(ctx), clockContext: ctx });
+          },
+          { hasBacking: !!backing, track, volume: s.musicVolume },
+        );
       }
       if (!videoHost) throw new Error('No video area.');
-      return openYouTubeTransport(videoHost, media.videoId, song.chart.duration, s.musicVolume, (msg) => {
+      const onPlayerError = (msg: string) => {
         if (cancelled) return;
         engine?.pause();
         setPlayerError(msg);
-      });
+      };
+      if (media.backing) {
+        return openSyncedYouTubeTransport(videoHost, media.videoId, song.chart.duration, s.musicVolume, media.backing, onPlayerError, {
+          track,
+          latencySec: outputLatency(getAudioContext()),
+        });
+      }
+      return openYouTubeTransport(videoHost, media.videoId, song.chart.duration, s.musicVolume, onPlayerError);
     };
 
     makeTransport().then(
@@ -189,6 +230,12 @@ export function PlaySession({
   const pause = useCallback(() => engineRef.current?.pause(), []);
   const resume = useCallback(() => engineRef.current?.resume(), []);
   const setSpeed = useCallback((v: number) => engineRef.current?.setSpeed(v), []);
+  const trackCb = useRef(onTrackChange);
+  trackCb.current = onTrackChange;
+  const setTrack = useCallback((t: PlayTrack) => {
+    engineRef.current?.setTrack(t);
+    trackCb.current?.(t);
+  }, []);
 
   // Keyboard + gamepad controls (strumming itself is TapInput's, see input.ts).
   useEffect(() => {
@@ -231,6 +278,12 @@ export function PlaySession({
         case 'Z':
           eng.activateZero();
           break;
+        case 'b':
+        case 'B': {
+          const tr = eng.practiceState().track;
+          if (tr) setTrack(tr === 'backing' ? 'original' : 'backing');
+          break;
+        }
       }
     };
     const unsubPad = subscribePad((i) => {
@@ -253,7 +306,7 @@ export function PlaySession({
       window.removeEventListener('pagehide', onVis);
       unsubPad();
     };
-  }, []);
+  }, [setTrack]);
 
   if (fatal) {
     return (
@@ -285,6 +338,18 @@ export function PlaySession({
       <div className="gz-play__top">
         {mic && <MicChip mic={mic} heard={heard} />}
         <span className="gz-play__level">{DIFFICULTY_LABELS[difficulty]}</span>
+        {practice.track && (
+          <button
+            type="button"
+            className={`gz-chip gz-play__track ${practice.track === 'backing' ? 'is-on' : ''}`}
+            tabIndex={-1}
+            onClick={() => setTrack(practice.track === 'backing' ? 'original' : 'backing')}
+            title="B: switch between the backing track (guitar removed) and the original audio"
+            aria-label={`Audio: ${practice.track === 'backing' ? 'guitar removed' : 'original'} (B to switch)`}
+          >
+            {practice.track === 'backing' ? 'Guitar removed' : 'Original audio'}
+          </button>
+        )}
         <button type="button" className={`gz-chip ${showPractice ? 'is-on' : ''}`} tabIndex={-1} onClick={() => setShowPractice((v) => !v)} aria-expanded={showPractice}>
           Practice{practice.speed < 1 ? ` ${formatRate(practice.speed)}` : ''}
         </button>
@@ -301,6 +366,7 @@ export function PlaySession({
           onB={() => engineRef.current?.setLoopB()}
           onToggleLoop={() => engineRef.current?.toggleLoop()}
           onClear={() => engineRef.current?.clearLoop()}
+          onTrack={setTrack}
         />
       )}
       <JudgementPop pop={pop} />
@@ -334,6 +400,7 @@ export function PlaySession({
           onQuit={onQuit}
           onSpeed={setSpeed}
           onToggleLoop={() => engineRef.current?.toggleLoop()}
+          onTrack={setTrack}
           onFixChords={onFixChords ? () => onFixChords(Math.max(0, engineRef.current?.position ?? 0)) : undefined}
         />
       )}
