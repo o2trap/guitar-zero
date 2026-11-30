@@ -15,6 +15,10 @@ export interface PlayResult {
   practice: boolean;
   /** How strums were detected this run (mic = chords were checked). */
   input: InputMode;
+  /** Stage 5: slowest practice speed used (1 = full speed throughout). */
+  minSpeed?: number;
+  /** Stage 5: seconds actually played (pauses and waiting excluded). */
+  playedSec?: number;
 }
 
 /**

@@ -29,3 +29,14 @@ export function Countdown({ value }: { value: 3 | 2 | 1 | 0 | null }) {
     </div>
   );
 }
+
+/** Big "ZERO MODE!" pop text when Zero Mode starts (`id` > 0 and changing per activation). */
+export function ZeroPop({ id }: { id: number }) {
+  if (!id) return null;
+  return (
+    <div key={id} className="gz-zeropop" role="status">
+      <span className="gz-zeropop__text">ZERO MODE!</span>
+      <span className="gz-zeropop__sub">Double points</span>
+    </div>
+  );
+}
