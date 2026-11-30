@@ -1,0 +1,39 @@
+name: Feature request
+description: Suggest an idea or improvement
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What are you trying to do, and what gets in the way?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+    validations:
+      required: true
+  - type: dropdown
+    id: stage
+    attributes:
+      label: Roadmap stage (see docs/ROADMAP.md)
+      options:
+        - "1: File upload / chart / highway"
+        - "2: YouTube + quick scan"
+        - "3: Mic scoring + calibration"
+        - "4: Stems + synced video"
+        - "5: Progression / achievements / themes"
+        - Not sure / new
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+  - type: checkboxes
+    id: constraints
+    attributes:
+      label: Constraints
+      description: Guitar Zero is a static, browser-only app.
+      options:
+        - label: This works without a backend server and keeps user audio on the device.

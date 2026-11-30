@@ -70,6 +70,13 @@ YouTube's terms may restrict capturing or separating audio from videos. Guitar Z
 
 Nothing leaves your device. No accounts, no analytics, no server-side processing. Songs, charts and scores are stored in your browser's IndexedDB; clear site data to remove them. The YouTube embed, if you use it, is loaded from Google and is subject to Google's privacy policy.
 
+## Your songs stay on your device
+
+- Nothing is uploaded. Each analysed song (original audio + chord chart) is saved in your browser's IndexedDB.
+- Songs persist across visits. The app asks for persistent storage (`navigator.storage.persist()`); if the browser doesn't grant it, it may still clear storage when the disk is nearly full.
+- **iPhone / iPad Safari:** add Guitar Zero to your Home Screen (the app ships a web app manifest). Otherwise Safari may clear site data after 7 days without a visit.
+- Delete songs any time in **Settings → Storage**.
+
 ## Known limitations
 
 - **Chord vocabulary** is major and minor triads only (a limitation of Essentia's `ChordsDetection`). Sevenths, sus and extended chords are reduced to the nearest triad.

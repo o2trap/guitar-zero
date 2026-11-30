@@ -1,0 +1,69 @@
+name: Bug report
+description: Something doesn't work as expected
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. Please **do not attach copyrighted audio**. Describe the song instead (genre, tempo, length) or attach a self-made clip.
+        Security issues: report privately via GitHub Security Advisories instead.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Upload a 3-minute MP3
+        2. Choose Medium
+        3. ...
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - File upload / analysis
+        - Highway / gameplay
+        - Scoring / results
+        - Menus / settings / storage
+        - YouTube / tab capture
+        - Microphone
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: browser
+    attributes:
+      label: Browser and version
+      placeholder: Chrome 131, Safari 26, Firefox 141...
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: OS / device
+      placeholder: Windows 11, macOS 15, iPadOS 26...
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Console output or screenshots
+      description: Open DevTools (F12) → Console. Paste errors here.
+      render: text
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checklist
+      options:
+        - label: I searched existing issues.
+          required: true
+        - label: I have not attached copyrighted audio.
+          required: true
