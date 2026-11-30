@@ -23,6 +23,8 @@ export interface FramesToEventsOptions {
   beats?: number[];
   /** Max distance (seconds) a boundary may move when snapping. Default: see `defaultSnapTolerance`. */
   snapTolerance?: number;
+  /** Optional hook run after blip absorption and before beat snapping (e.g. boundary refinement). */
+  refine?: (events: ChordEvent[]) => ChordEvent[];
 }
 
 const end = (e: ChordEvent): number => e.time + e.duration;
@@ -60,6 +62,7 @@ export function framesToEvents(
   }
 
   let events = absorbShort(runs, minDuration);
+  if (opts.refine) events = absorbShort(opts.refine(events), minDuration);
   if (opts.beats && opts.beats.length > 1) {
     const tol = opts.snapTolerance ?? defaultSnapTolerance(opts.beats);
     events = snapToBeats(events, opts.beats, tol);

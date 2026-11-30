@@ -1,0 +1,167 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { ACCEPTED_TYPES } from '../audio/decode';
+import { sfx } from '../audio/sfx';
+import { deleteSong, listSongs } from '../storage/db';
+import type { Difficulty, SongRecord } from '../types';
+import { Dialog } from '../ui/Dialog';
+import { ScreenShell } from '../ui/ScreenShell';
+import { prefersReducedMotion, useSettings } from '../ui/SettingsContext';
+import { useMenuNav } from '../ui/useMenuNav';
+import { DIFFICULTIES, DifficultyPicker } from './DifficultyPicker';
+import { AddSongCard, SongCard } from './SongCard';
+
+/** `accept` attribute value from decode.ts's ACCEPTED_TYPES (string or list). */
+const ACCEPT = ([] as string[]).concat(ACCEPTED_TYPES as unknown as string | string[]).join(',');
+
+export function SongSelect({
+  focusSongId,
+  notice,
+  onPlay,
+  onAnalyze,
+  onBack,
+}: {
+  focusSongId?: string;
+  notice?: string;
+  onPlay: (song: SongRecord, d: Difficulty) => void;
+  onAnalyze: (file: File) => void;
+  onBack: () => void;
+}) {
+  const { settings } = useSettings();
+  const [songs, setSongs] = useState<SongRecord[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [difficulty, setDifficulty] = useState<Difficulty>(settings.difficulty);
+  const [removing, setRemoving] = useState<SongRecord | null>(null);
+  const [message, setMessage] = useState<string | undefined>(notice);
+  const fileRef = useRef<HTMLInputElement>(null);
+  const trackRef = useRef<HTMLDivElement>(null);
+
+  const load = useCallback(() => {
+    listSongs()
+      .then(setSongs)
+      .catch(() => {
+        setSongs([]);
+        setError("Couldn't open this device's song storage. Private browsing can block it.");
+      });
+  }, []);
+  useEffect(load, [load]);
+
+  const count = songs ? songs.length + 1 : 0;
+  const initialIndex = songs && focusSongId ? Math.max(0, songs.findIndex((s) => s.id === focusSongId)) : 0;
+
+  const nav = useMenuNav({
+    count,
+    orientation: 'horizontal',
+    wrap: false,
+    initialIndex,
+    enabled: songs !== null && !removing && !message,
+    onSelect: (i) => {
+      if (!songs) return;
+      if (i === songs.length) fileRef.current?.click();
+      else onPlay(songs[i], difficulty);
+    },
+    onAdjust: (_i, delta) => {
+      const n = DIFFICULTIES.indexOf(difficulty) + delta;
+      if (n >= 0 && n < DIFFICULTIES.length) {
+        setDifficulty(DIFFICULTIES[n]);
+        sfx.play('click');
+      }
+    },
+    onBack,
+  });
+
+  // Once songs load, honour the requested focus.
+  const { setIndex } = nav;
+  useEffect(() => {
+    if (songs && focusSongId) {
+      const i = songs.findIndex((s) => s.id === focusSongId);
+      if (i >= 0) setIndex(i);
+    }
+  }, [songs, focusSongId, setIndex]);
+
+  // Keep the focused card centred.
+  const reduced = prefersReducedMotion(settings);
+  useEffect(() => {
+    const el = trackRef.current?.querySelector<HTMLElement>(`[data-index="${nav.index}"]`);
+    el?.scrollIntoView({ inline: 'center', block: 'nearest', behavior: reduced ? 'auto' : 'smooth' });
+  }, [nav.index, songs, reduced]);
+
+  // Delete key removes the focused song.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (removing || message || !songs) return;
+      if ((e.key === 'Delete' || e.key === 'x' || e.key === 'X') && nav.index < songs.length) {
+        e.preventDefault();
+        setRemoving(songs[nav.index]);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [songs, nav.index, removing, message]);
+
+  const confirmRemove = async () => {
+    const s = removing;
+    setRemoving(null);
+    if (!s) return;
+    await deleteSong(s.id).catch(() => setError(`Couldn't remove "${s.title}".`));
+    sfx.play('back');
+    load();
+  };
+
+  const onDrop = (e: React.DragEvent) => {
+    e.preventDefault();
+    const f = e.dataTransfer.files?.[0];
+    if (f) onAnalyze(f);
+  };
+
+  return (
+    <ScreenShell title="Choose a song" onBack={onBack} hint="←→ song · ↑↓ difficulty · Enter play · Del remove · Esc back" className="gz-select">
+      <div className="gz-select__body" onDragOver={(e) => e.preventDefault()} onDrop={onDrop}>
+        {error && <p className="gz-warn">{error}</p>}
+        <DifficultyPicker value={difficulty} onChange={setDifficulty} />
+        <div className="gz-carousel" ref={trackRef} role="listbox" aria-label="Songs" aria-orientation="horizontal">
+          {songs === null ? (
+            <p className="gz-muted">Loading your songs…</p>
+          ) : (
+            <>
+              {songs.map((s, i) => (
+                <SongCard key={s.id} song={s} index={i} difficulty={difficulty} navProps={nav.itemProps(i)} onRemove={() => setRemoving(s)} />
+              ))}
+              <AddSongCard index={songs.length} navProps={nav.itemProps(songs.length)} />
+            </>
+          )}
+        </div>
+        {songs?.length === 0 && <p className="gz-select__empty">Add an MP3, WAV or M4A from your device. It's analysed on your device and kept here — nothing is uploaded.</p>}
+        <input
+          ref={fileRef}
+          className="gz-visually-hidden"
+          type="file"
+          accept={ACCEPT}
+          tabIndex={-1}
+          aria-hidden="true"
+          onChange={(e) => {
+            const f = e.target.files?.[0];
+            e.target.value = '';
+            if (f) onAnalyze(f);
+          }}
+        />
+      </div>
+      {removing && (
+        <Dialog
+          title={`Remove “${removing.title}”?`}
+          onClose={() => setRemoving(null)}
+          actions={[
+            { label: 'Cancel', variant: 'ghost', onSelect: () => setRemoving(null) },
+            { label: 'Remove', variant: 'danger', onSelect: () => void confirmRemove() },
+          ]}
+        >
+          <p>This deletes the song, its chart and your best scores from this device.</p>
+        </Dialog>
+      )}
+      {message && (
+        <Dialog title="Heads up" onClose={() => setMessage(undefined)} actions={[{ label: 'OK', onSelect: () => setMessage(undefined) }]}>
+          <p>{message}</p>
+        </Dialog>
+      )}
+    </ScreenShell>
+  );
+}

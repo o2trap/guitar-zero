@@ -1,0 +1,179 @@
+import { describe, expect, it } from 'vitest';
+import { BASE_POINTS, ScoreKeeper, gradeFor, judge, multiplierFor, starsFor, windowsFor } from './scoring';
+import type { Judgement } from '../types';
+
+describe('windowsFor', () => {
+  it('gets tighter with difficulty', () => {
+    const e = windowsFor('easy');
+    const m = windowsFor('medium');
+    const h = windowsFor('hard');
+    expect(e).toEqual({ perfect: 0.15, good: 0.3 });
+    expect(m).toEqual({ perfect: 0.09, good: 0.18 });
+    expect(h).toEqual({ perfect: 0.05, good: 0.11 });
+    for (const w of [e, m, h]) expect(w.perfect).toBeLessThan(w.good);
+  });
+  it('returns a copy', () => {
+    windowsFor('easy').perfect = 99;
+    expect(windowsFor('easy').perfect).toBe(0.15);
+  });
+});
+
+describe('judge', () => {
+  const w = windowsFor('hard');
+  it('handles boundaries inclusively, early and late', () => {
+    expect(judge(0, w)).toBe('perfect');
+    expect(judge(0.05, w)).toBe('perfect');
+    expect(judge(-0.05, w)).toBe('perfect');
+    expect(judge(0.0501, w)).toBe('good');
+    expect(judge(-0.11, w)).toBe('good');
+    expect(judge(0.11, w)).toBe('good');
+    expect(judge(0.1101, w)).toBe('miss');
+    expect(judge(-0.5, w)).toBe('miss');
+  });
+  it('treats non-finite as miss', () => {
+    expect(judge(Number.NaN, w)).toBe('miss');
+  });
+});
+
+describe('multiplier', () => {
+  it('steps at 10 / 25 / 50', () => {
+    expect(multiplierFor(0)).toBe(1);
+    expect(multiplierFor(9)).toBe(1);
+    expect(multiplierFor(10)).toBe(2);
+    expect(multiplierFor(24)).toBe(2);
+    expect(multiplierFor(25)).toBe(4);
+    expect(multiplierFor(49)).toBe(4);
+    expect(multiplierFor(50)).toBe(8);
+    expect(multiplierFor(500)).toBe(8);
+  });
+});
+
+describe('grades and stars', () => {
+  it('grades', () => {
+    expect(gradeFor(1)).toBe('S');
+    expect(gradeFor(0.95)).toBe('S');
+    expect(gradeFor(0.9499)).toBe('A');
+    expect(gradeFor(0.85)).toBe('A');
+    expect(gradeFor(0.7)).toBe('B');
+    expect(gradeFor(0.69)).toBe('C');
+    expect(gradeFor(0)).toBe('C');
+  });
+  it('stars 1..5', () => {
+    expect(starsFor(1)).toBe(5);
+    expect(starsFor(0.9)).toBe(4);
+    expect(starsFor(0.75)).toBe(3);
+    expect(starsFor(0.5)).toBe(2);
+    expect(starsFor(0.1)).toBe(1);
+    expect(starsFor(0)).toBe(1);
+  });
+});
+
+describe('ScoreKeeper', () => {
+  it('awards base points and applies the multiplier from the hit that reaches the threshold', () => {
+    const sk = new ScoreKeeper(100, 'medium');
+    const r1 = sk.register('perfect');
+    expect(r1).toMatchObject({ points: 100, combo: 1, multiplier: 1 });
+    expect(sk.register('good')).toMatchObject({ points: 50, combo: 2, multiplier: 1 });
+    for (let i = 3; i <= 9; i++) sk.register('perfect');
+    const r10 = sk.register('perfect');
+    expect(r10).toMatchObject({ combo: 10, multiplier: 2, points: 200, multiplierUp: true });
+    for (let i = 11; i <= 24; i++) sk.register('perfect');
+    expect(sk.register('perfect')).toMatchObject({ combo: 25, multiplier: 4, points: 400 });
+    for (let i = 26; i <= 49; i++) sk.register('perfect');
+    expect(sk.register('good')).toMatchObject({ combo: 50, multiplier: 8, points: 400 });
+    expect(sk.maxCombo).toBe(50);
+  });
+
+  it('miss scores 0 and resets combo', () => {
+    const sk = new ScoreKeeper(10, 'easy');
+    for (let i = 0; i < 12; i++) sk.register('perfect');
+    expect(sk.multiplier).toBe(2);
+    const r = sk.register('miss');
+    expect(r).toMatchObject({ points: 0, combo: 0, multiplier: 1 });
+    expect(sk.combo).toBe(0);
+    expect(sk.maxCombo).toBe(12);
+    expect(sk.register('perfect').points).toBe(BASE_POINTS.perfect);
+  });
+
+  it('crowd starts at 0.5, rises on hits, drops on misses, clamps to 0..1', () => {
+    const sk = new ScoreKeeper(10, 'medium');
+    expect(sk.crowd).toBe(0.5);
+    sk.register('perfect');
+    expect(sk.crowd).toBeGreaterThan(0.5);
+    const before = sk.crowd;
+    sk.register('miss');
+    expect(sk.crowd).toBeLessThan(before);
+    for (let i = 0; i < 100; i++) sk.register('miss');
+    expect(sk.crowd).toBe(0);
+    for (let i = 0; i < 100; i++) sk.register('perfect');
+    expect(sk.crowd).toBe(1);
+  });
+
+  it('summary: accuracy, grade, stars; unplayed events count as misses', () => {
+    const sk = new ScoreKeeper(10, 'medium');
+    const seq: Judgement[] = ['perfect', 'perfect', 'perfect', 'perfect', 'perfect', 'perfect', 'good', 'good', 'miss'];
+    seq.forEach((j) => sk.register(j));
+    const s = sk.summary();
+    expect(s.total).toBe(10);
+    expect(s.perfect).toBe(6);
+    expect(s.good).toBe(2);
+    expect(s.miss).toBe(2);
+    expect(s.accuracy).toBeCloseTo((6 + 0.5 * 2) / 10);
+    expect(s.grade).toBe('B');
+    expect(s.stars).toBe(3);
+    expect(s.maxCombo).toBe(8);
+    expect(s.score).toBe(sk.score);
+  });
+
+  it('all perfect → S / 5 stars; empty chart → 0 accuracy', () => {
+    const sk = new ScoreKeeper(5, 'hard');
+    for (let i = 0; i < 5; i++) sk.register('perfect');
+    expect(sk.summary()).toMatchObject({ accuracy: 1, grade: 'S', stars: 5, miss: 0 });
+    expect(new ScoreKeeper(0, 'hard').summary()).toMatchObject({ accuracy: 0, total: 0, grade: 'C' });
+  });
+
+  describe('Zero Mode', () => {
+    it('fills with streaks, activates when full, doubles points, then drains', () => {
+      const sk = new ScoreKeeper(200, 'medium', { zeroDurationEvents: 4 });
+      expect(sk.activateZero()).toBe(false);
+      let n = 0;
+      while (sk.zeroMeter < 1 && n < 100) { sk.register('perfect'); n++; }
+      expect(sk.zeroMeter).toBe(1);
+      expect(n).toBeLessThan(30);
+      expect(sk.canActivateZero).toBe(true);
+      expect(sk.activateZero()).toBe(true);
+      expect(sk.isZeroActive).toBe(true);
+      expect(sk.activateZero()).toBe(false);
+      const mult = multiplierFor(sk.combo + 1);
+      const r = sk.register('perfect');
+      expect(r.points).toBe(100 * mult * 2);
+      expect(r.zeroActive).toBe(true);
+      expect(sk.zeroMeter).toBeCloseTo(3 / 4);
+      sk.register('miss');
+      sk.register('good');
+      const last = sk.register('perfect');
+      expect(last.zeroActive).toBe(false);
+      expect(sk.isZeroActive).toBe(false);
+      expect(sk.zeroMeter).toBe(0);
+      const after = sk.register('perfect');
+      expect(after.points).toBe(100 * after.multiplier);
+    });
+
+    it('miss drains the meter when inactive', () => {
+      const sk = new ScoreKeeper(50, 'easy');
+      for (let i = 0; i < 5; i++) sk.register('perfect');
+      const m = sk.zeroMeter;
+      sk.register('miss');
+      expect(sk.zeroMeter).toBeCloseTo(Math.max(0, m - 0.1));
+    });
+  });
+
+  it('reset clears state', () => {
+    const sk = new ScoreKeeper(5, 'easy');
+    sk.register('perfect');
+    sk.reset();
+    expect(sk.score).toBe(0);
+    expect(sk.crowd).toBe(0.5);
+    expect(sk.judgedCount).toBe(0);
+  });
+});

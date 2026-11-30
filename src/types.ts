@@ -24,7 +24,37 @@ export interface BeatInfo {
   confidence: number;
 }
 
-export type Difficulty = 'easy' | 'medium' | 'hard';
+/**
+ * Per-song levels. Every analysed song gets all three.
+ * - beginner: main chords only (simplified to major/minor triads), few changes, one strum per chord change, wide timing.
+ * - advanced: most chord changes, strum on beats 1 and 3 (half notes), medium timing.
+ * - pro: every detected change, strum on every beat (8th notes when tempo < ~100 bpm), tight timing.
+ */
+export type Difficulty = 'beginner' | 'advanced' | 'pro';
+
+export const DIFFICULTIES: readonly Difficulty[] = ['beginner', 'advanced', 'pro'] as const;
+
+export const DIFFICULTY_LABELS: Record<Difficulty, string> = {
+  beginner: 'Beginner',
+  advanced: 'Advanced',
+  pro: 'Pro',
+};
+
+/** A single strum the player must hit, in song time. */
+export interface StrumNote {
+  time: number;
+  /** Chord that should be sounding when strumming. */
+  chord: ChordLabel;
+  /** True for the first strum of a new chord (shown bigger on the highway). */
+  isChange: boolean;
+}
+
+/** Playable chart for one level: chords drive the cards/diagrams, strums are the scored targets. */
+export interface LevelChart {
+  difficulty: Difficulty;
+  chords: ChordEvent[];
+  strums: StrumNote[];
+}
 
 export type SongSource = 'file' | 'youtube';
 
@@ -34,6 +64,8 @@ export interface Chart {
   beat: BeatInfo;
   /** Song length in seconds. */
   duration: number;
+  /** All three levels, generated once at analysis time and stored with the song. */
+  levels: Record<Difficulty, LevelChart>;
   /** Analysis version, bump to invalidate caches. */
   version: number;
 }
@@ -104,7 +136,7 @@ export const DEFAULT_SETTINGS: Settings = {
   effectsVolume: 0.7,
   musicVolume: 0.9,
   latencyOffsetMs: 0,
-  difficulty: 'medium',
+  difficulty: 'beginner',
   highwayTheme: 'neon',
 };
 

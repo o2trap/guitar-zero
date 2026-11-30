@@ -5,7 +5,7 @@
  */
 import type { Intent } from './menuNav';
 
-export type PadIntent = Intent | 'start' | 'any';
+export type PadIntent = Intent | 'start' | 'special' | 'any';
 
 export interface PadSnapshot {
   up: boolean;
@@ -15,6 +15,8 @@ export interface PadSnapshot {
   confirm: boolean;
   back: boolean;
   start: boolean;
+  /** Y / triangle (top face button). */
+  special: boolean;
   /** Any button at all is pressed. */
   any: boolean;
 }
@@ -27,6 +29,7 @@ export const EMPTY_PAD: PadSnapshot = {
   confirm: false,
   back: false,
   start: false,
+  special: false,
   any: false,
 };
 
@@ -49,6 +52,7 @@ export function readPad(gp: PadLike): PadSnapshot {
     confirm: b(0),
     back: b(1),
     start: b(9),
+    special: b(3),
     any: gp.buttons.some((x) => x.pressed),
   };
 }
@@ -88,6 +92,7 @@ export function padEdges(prev: PadSnapshot, cur: PadSnapshot, now: number, rep: 
   if (cur.confirm && !prev.confirm) out.push('confirm');
   if (cur.back && !prev.back) out.push('back');
   if (cur.start && !prev.start) out.push('start');
+  if (cur.special && !prev.special) out.push('special');
   if (cur.any && !prev.any) out.push('any');
   return out;
 }

@@ -5,7 +5,7 @@ Owner of each folder writes ONLY in that folder. Shared types live in `src/types
 | Module | Exports |
 |---|---|
 | `src/analysis/client.ts` | `analyzeAudio(buffer: AudioBuffer \| {samples: Float32Array, sampleRate: number}, onProgress?: (p: AnalysisProgress) => void): Promise<Chart>` (runs in Web Worker) |
-| `src/analysis/difficulty.ts` | `chartForDifficulty(chart: Chart, d: Difficulty): ChordEvent[]` |
+| `src/analysis/difficulty.ts` | `buildLevel(chords: ChordEvent[], beat: BeatInfo, duration: number, d: Difficulty): LevelChart`; `buildAllLevels(chords, beat, duration): Record<Difficulty, LevelChart>` (called by analyzer; `Chart.levels` always filled) |
 | `src/audio/decode.ts` | `decodeFile(file: File \| Blob): Promise<AudioBuffer>`; `hashFile(file: Blob): Promise<string>` |
 | `src/audio/sfx.ts` | `sfx.play(name: 'click'\|'select'\|'back'\|'hit'\|'perfect'\|'miss'\|'count'\|'go'\|'combo', volume?)` synthesised with Web Audio, `sfx.setVolume(v)` |
 | `src/game/scoring.ts` | `class ScoreKeeper` (see file), `judge(delta, windows)`, `windowsFor(difficulty)`, `gradeFor(acc)`, `starsFor(acc)` |
