@@ -11,7 +11,7 @@ const ChordCards = memo(function ChordCards({ current, next, colorBlind, changeS
         <ChordDiagram label="Now" name={current} data={diagramFor(current)} color={colorFor(current, colorBlind)} />
       ) : (
         <div className="gz-chord gz-chord--md gz-chord--rest">
-          <figcaption className="gz-chord__label">Now</figcaption>
+          <span className="gz-chord__label">Now</span>
           <div className="gz-chord__name">—</div>
         </div>
       )}

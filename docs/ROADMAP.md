@@ -1,18 +1,20 @@
 # Roadmap
 
-Each stage ships as a working, deployable app. Stage 1 is in progress.
+Each stage ships as a working, deployable app. Stage 1 is done; stage 2 is next.
 
-## Stage 1: File upload → chord chart → 3D highway (in progress)
+## Stage 1: File upload → chord chart → 3D highway (done)
 
-- [ ] Upload an audio file and decode it in the browser
-- [ ] Essentia.js analysis in a Web Worker (HPCP → ChordsDetection, RhythmExtractor2013)
-- [ ] Difficulty levels (easy / medium / hard) derived from the chart
-- [ ] Three.js note highway driven by the Web Audio song clock
-- [ ] Keyboard / tap input with timing judgements, combo and score
-- [ ] Title, menu (song library) and results screens
-- [ ] Synthesised sound effects
-- [ ] IndexedDB storage for songs, charts, best scores and settings
-- [ ] Open-source scaffolding: licence, docs, CI, licence check, Vercel config
+- [x] Upload an audio file and decode it in the browser
+- [x] Essentia.js analysis in a Web Worker (HPCP → ChordsDetection, RhythmExtractor2013)
+- [x] Beginner / Advanced / Pro levels (chord count + strum rate) built per song
+- [x] Three.js note highway driven by the Web Audio song clock
+- [x] Keyboard / tap input with timing judgements, combo and score
+- [x] Title, menu (song library) and results screens
+- [x] Synthesised sound effects
+- [x] IndexedDB storage for songs, charts, best scores and settings
+- [x] Open-source scaffolding: licence, docs, CI, licence check, Vercel config
+- [x] Songs persist on device (IndexedDB + persistent storage), Add to Home Screen, original logo
+- [x] Two-track scoring: strum timing + chord changes (chord check arrives with mic in stage 3)
 
 ## Stage 2: YouTube embed + quick scan
 

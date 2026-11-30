@@ -2,7 +2,7 @@ import { Fragment, useMemo, useState } from 'react';
 import { sfx } from '../audio/sfx';
 import { deleteAllSongs } from '../storage/db';
 import { requestPersistence } from '../storage/persist';
-import type { Difficulty, Settings } from '../types';
+import { DIFFICULTIES, DIFFICULTY_LABELS, type Settings } from '../types';
 import { AdjustRow, RowRange } from '../ui/AdjustRow';
 import { Dialog } from '../ui/Dialog';
 import { signed } from '../ui/format';
@@ -14,8 +14,7 @@ import { useMenuNav, type MenuItemProps } from '../ui/useMenuNav';
 import { StoragePanel } from './StoragePanel';
 import { useStorageInfo } from './useStorageInfo';
 
-const DIFFS: Difficulty[] = ['easy', 'medium', 'hard'];
-const cap = (s: string) => s[0].toUpperCase() + s.slice(1);
+const DIFFS = DIFFICULTIES;
 
 type Row =
   | { kind: 'toggle'; key: 'reducedMotion' | 'colorBlind'; label: string; hint: string }
@@ -36,7 +35,7 @@ export function SettingsScreen({ onBack }: { onBack: () => void }) {
       { kind: 'range', key: 'effectsVolume', label: 'Effects volume', min: 0, max: 1, step: 0.05, fmt: (v) => `${Math.round(v * 100)}%` },
       { kind: 'range', key: 'musicVolume', label: 'Music volume', min: 0, max: 1, step: 0.05, fmt: (v) => `${Math.round(v * 100)}%` },
       { kind: 'range', key: 'latencyOffsetMs', label: 'Latency offset', min: -200, max: 200, step: 5, fmt: (v) => `${signed(v)} ms` },
-      { kind: 'difficulty', label: 'Default difficulty' },
+      { kind: 'difficulty', label: 'Default level' },
     ];
     if (!storage.persisted) r.push({ kind: 'action', id: 'persist', label: 'Ask browser to keep my songs' });
     r.push({ kind: 'action', id: 'deleteAll', label: 'Delete all songs', danger: true });
@@ -164,7 +163,7 @@ function SettingsRow({
     );
   }
   if (row.kind === 'difficulty') {
-    return <AdjustRow label={row.label} valueText={cap(settings.difficulty)} navProps={navProps} onAdjust={onAdjust} />;
+    return <AdjustRow label={row.label} valueText={DIFFICULTY_LABELS[settings.difficulty]} navProps={navProps} onAdjust={onAdjust} />;
   }
   return (
     <button className={`gz-row-item gz-row-item--action ${row.danger ? 'gz-row-item--danger' : ''}`} {...navProps}>

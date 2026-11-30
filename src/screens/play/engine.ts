@@ -6,7 +6,8 @@
 import { sfx } from '../../audio/sfx';
 import type { Judgement, LevelChart, ScoreSummary } from '../../types';
 import { pulseFromPhase } from '../../ui/beat';
-import { GameSession, Highway3D, SongClock, type ChangeResult, type Judged } from './gameBridge';
+import type { RegisterResult } from '../../game/scoring';
+import { GameSession, Highway3D, SongClock, type Judged } from './gameBridge';
 import {
   applyLatency,
   beatPhaseAt,
@@ -44,7 +45,7 @@ export interface PracticeState {
 export interface EngineCallbacks {
   onState(s: EngineState): void;
   onHud(h: HudState): void;
-  onJudgement(j: Judgement, combo: number, change?: ChangeResult): void;
+  onJudgement(j: Judgement, callouts: RegisterResult['callouts']): void;
   onCountdown(d: 3 | 2 | 1 | 0 | null): void;
   onPractice(p: PracticeState): void;
   onFinish(summary: ScoreSummary, practice: boolean): void;
@@ -248,7 +249,7 @@ export class PlayEngine {
   private feedback(j: Judged): void {
     const { judgement, result } = j;
     const hw = this.highway;
-    hw?.markJudged(j.index, judgement);
+    hw?.markJudged(j.index, judgement, j.change);
     hw?.flash(judgement);
     hw?.setCombo(result.combo, result.multiplier);
     hw?.setOverdrive(result.zeroActive);
@@ -257,7 +258,7 @@ export class PlayEngine {
     else sfx.play('miss', 0.5);
     if (result.multiplierUp) sfx.play('combo', 0.6);
     if (judgement !== 'miss' && isComboMilestone(result.combo)) hw?.shake(result.combo >= 50 ? 0.6 : 0.35);
-    this.o.callbacks.onJudgement(judgement, result.combo, j.change);
+    this.o.callbacks.onJudgement(judgement, result.callouts);
   }
 
   /** Player strummed. `eventTimeStamp` = DOM event.timeStamp, used to back-date the input. */

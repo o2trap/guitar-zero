@@ -68,7 +68,8 @@ export function PlaySession({
       ctx,
       buffer,
       level: levelFor(song.chart, difficulty),
-      beats: song.chart.beat.beats,
+      // confidence 0 = no real beat grid: let the engine extrapolate a steady pulse instead.
+      beats: song.chart.beat.confidence > 0 ? song.chart.beat.beats : [],
       bpm: song.chart.beat.bpm,
       duration: Math.min(buffer.duration, song.chart.duration || buffer.duration),
       canvas,
@@ -81,7 +82,7 @@ export function PlaySession({
       callbacks: {
         onState: setState,
         onHud: setHud,
-        onJudgement: (j, _combo, change) => setPop({ j, change, id: ++popId }),
+        onJudgement: (j, c) => setPop({ j, strum: c.strum, change: c.change, id: ++popId }),
         onCountdown: setCount,
         onPractice: setPractice,
         onFinish: (summary, isPractice) => live.current.onFinish({ summary, practice: isPractice }),

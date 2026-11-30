@@ -7,12 +7,11 @@ import { chordShape } from '../../game/chordShapes';
 import { SongClock } from '../../game/clock';
 import { Highway3D, isWebGLAvailable } from '../../game/Highway3D';
 import { InputMatcher, type MatchResult } from '../../game/inputMatcher';
-import { ScoreKeeper, type RegisterResult } from '../../game/scoring';
-import type { Chart, ChordEvent, Difficulty, Judgement, LevelChart, ScoreSummary, StrumNote } from '../../types';
+import { ScoreKeeper, windowsFor, type ChangeCallout, type ChangeJudgement, type RegisterResult, type StrumCallout } from '../../game/scoring';
+import type { Chart, ChordEvent, Difficulty, Judgement, LevelChart, ScoreSummary, StrumNote, TimingWindows } from '../../types';
 import type { DiagramData } from '../../ui/ChordDiagram';
-import { changeResult, type ChangeResult } from './timing';
 
-export type { ChangeResult };
+export type { ChangeCallout, StrumCallout };
 
 export { SongClock, Highway3D, isWebGLAvailable };
 
@@ -42,57 +41,50 @@ export function diagramFor(chord: string): DiagramData | null {
 }
 
 export interface Judged {
+  /** Index into `level.strums` (as given to the highway). */
   index: number;
   judgement: Judgement;
-  /** Set when the strum was the first of a new chord. */
-  change?: ChangeResult;
+  change: ChangeJudgement | null;
   result: RegisterResult;
 }
 
-
-
 /**
  * Scoring + input matching for one run of a level. The scored targets are the
- * level's strums; `Judged.index` indexes `level.strums` (as given to the highway).
+ * level's strums; chord changes are scored by the ScoreKeeper's change track.
  */
 export class GameSession {
   readonly keeper: ScoreKeeper;
   private matcher: InputMatcher;
   private readonly strums: StrumNote[];
+  private readonly windows: TimingWindows;
 
   constructor(level: LevelChart) {
     this.strums = level.strums;
-    this.keeper = new ScoreKeeper(this.strums.length, level.difficulty);
-    this.matcher = new InputMatcher(this.strums, this.keeper.windows);
+    this.windows = windowsFor(level.difficulty);
+    this.keeper = new ScoreKeeper(this.strums, level.difficulty);
+    this.matcher = new InputMatcher(this.strums, this.windows);
   }
 
-  private register(m: MatchResult<StrumNote>, chordOk?: boolean): Judged {
-    const isChange = !!m.event?.isChange;
-    return {
-      index: m.index,
-      judgement: m.judgement,
-      change: changeResult(isChange, m.judgement, chordOk),
-      // ASSUMED: ScoreKeeper.register(j, { isChange, chordOk }) tracks the chord-change score.
-      result: this.keeper.register(m.judgement, { isChange, chordOk }),
-    };
+  private register(m: MatchResult): Judged {
+    return { index: m.index, judgement: m.judgement, change: m.change, result: this.keeper.register(m) };
   }
 
-  /** Strum at song time `t` (latency already applied). Null = ghost strum. */
+  /** Strum at song time `t` (latency already applied). Null = ghost strum. Tap mode: chordOk stays undefined. */
   strum(t: number): Judged | null {
-    const m = this.matcher.hit(t);
+    const m = this.matcher.hit(t, undefined);
     return m ? this.register(m) : null;
   }
 
-  /** Events whose window has passed unhit. */
+  /** Targets whose window has passed unhit. */
   advance(t: number): Judged[] {
     return this.matcher.tick(t).map((m) => this.register(m));
   }
 
-  /** Practice loop: re-arm every event at/after `t` (earlier ones stay resolved, not re-scored). */
+  /** Practice loop: re-arm every target at/after `t` (earlier ones stay resolved, not re-scored). */
   rearmFrom(t: number): void {
-    this.matcher = new InputMatcher(this.strums, this.keeper.windows);
-    // tick(x) resolves events with time < x - good, i.e. everything before t.
-    this.matcher.tick(t + this.keeper.windows.good - 1e-6);
+    this.matcher = new InputMatcher(this.strums, this.windows);
+    // tick(x) resolves targets with time < x - good, i.e. everything before t; discard those.
+    this.matcher.tick(t + this.windows.good - 1e-6);
   }
 
   /** Resolve everything left as misses (song end). */

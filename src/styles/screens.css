@@ -154,6 +154,8 @@
 }
 
 .gz-results__stars {
+  display: flex;
+  justify-content: center;
   font-size: 2rem;
 }
 

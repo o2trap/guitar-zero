@@ -41,7 +41,7 @@ function isTextField(t: EventTarget | null): boolean {
 }
 
 export function useMenuNav(opts: MenuNavOptions) {
-  const { count, orientation = 'vertical', wrap = true, initialIndex = 0, enabled = true, sounds = true } = opts;
+  const { count, wrap = true, initialIndex = 0, enabled = true } = opts;
   const optsRef = useRef(opts);
   optsRef.current = opts;
   const [index, setIndexState] = useState(() => normalizeIndex(initialIndex, { count, wrap, isDisabled: opts.isDisabled }));

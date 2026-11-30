@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import type { ChordEvent } from '../../types';
 import {
   applyLatency,
-  changeResult,
   beatPhaseAt,
   chordWindowAt,
   countdownDigit,
@@ -52,8 +51,8 @@ describe('chordWindowAt', () => {
 
 describe('input timing', () => {
   it('applies latency scaled by rate', () => {
-    expect(applyLatency(10, 100)).toBeCloseTo(9.9);
-    expect(applyLatency(10, -100, 0.5)).toBeCloseTo(10.05);
+    expect(applyLatency(10, 100)).toBeCloseTo(10.1);
+    expect(applyLatency(10, -100, 0.5)).toBeCloseTo(9.95);
   });
   it('back-dates events using their timestamp', () => {
     expect(inputSongTime(10, 1000, 900, 1)).toBeCloseTo(9.9);
@@ -93,11 +92,3 @@ describe('practice', () => {
   });
 });
 
-describe('changeResult', () => {
-  it('judges chord changes', () => {
-    expect(changeResult(false, 'perfect')).toBeUndefined();
-    expect(changeResult(true, 'good')).toBe('clean');
-    expect(changeResult(true, 'miss')).toBe('missed');
-    expect(changeResult(true, 'perfect', false)).toBe('wrong');
-  });
-});

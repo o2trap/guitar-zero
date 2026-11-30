@@ -18,6 +18,27 @@ A free, open-source guitar-learning rhythm game that runs entirely in your brows
 
 Details and checklists: [docs/ROADMAP.md](docs/ROADMAP.md).
 
+## Screenshots
+
+| Title | Song select | Play |
+|---|---|---|
+| ![Title screen](docs/screenshots/title.png) | ![Song select](docs/screenshots/song-select.png) | ![Play screen](docs/screenshots/play.png) |
+
+## Levels and scoring
+
+Every analysed song gets three levels, built once and stored with the song:
+
+| Level | Chords | Strumming | Timing window |
+|---|---|---|---|
+| Beginner | Main chords only, simplified to triads, ~2 bars between changes | One strum per chord change (+1 per bar on long chords) | ±150 / ±300 ms |
+| Advanced | Changes shorter than ~1 beat dropped | Beats 1 and 3 | ±90 / ±180 ms |
+| Pro | Every detected change | Every beat (8ths below ~100 bpm) | ±50 / ±110 ms |
+
+Scoring has two tracks:
+- **Strumming:** each strum is Perfect (100) / Good (50) / Miss on timing.
+- **Chord changes:** a change is clean when it's on time *and* the right chord (+150 / +75 bonus). Until mic scoring (stage 3) chords are not checked, only timing.
+- Overall accuracy = 60% strumming + 40% changes → grade S/A/B/C and 1–5 stars. Combo multiplier x2/x4/x8 at 10/25/50.
+
 ## Getting started
 
 Requires Node.js 22 and npm.

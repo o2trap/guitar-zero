@@ -1,5 +1,5 @@
 /** Pure timing helpers for the play screen (all times in song seconds). */
-import type { ChordEvent, Judgement } from '../../types';
+import type { ChordEvent } from '../../types';
 
 /** Index of the last element of sorted `xs` that is <= t, or -1. */
 export function lastIndexAtOrBefore(xs: ArrayLike<number>, t: number): number {
@@ -54,12 +54,13 @@ export function chordWindowAt(events: ChordEvent[], times: number[], t: number):
 }
 
 /**
- * Apply the latency setting to an input's song time. `latencyOffsetMs` > 0
- * means inputs arrive late (audio/display/Bluetooth lag), so we move them
- * earlier. Real milliseconds are scaled to song time by the playback rate.
+ * Apply the latency setting to an input's song time: per the Settings
+ * contract the offset is ADDED to input timestamps (the game's matcher expects
+ * `clock.now() + latencyOffsetMs / 1000`). Real milliseconds are scaled to
+ * song time by the playback rate (identical at 100% speed).
  */
 export function applyLatency(songTime: number, latencyOffsetMs: number, rate = 1): number {
-  return songTime - (latencyOffsetMs / 1000) * rate;
+  return songTime + (latencyOffsetMs / 1000) * rate;
 }
 
 /** Song time at which a DOM input event happened (event.timeStamp vs performance.now()). */
@@ -101,12 +102,3 @@ export function stepSpeed(speed: number, delta: -1 | 1): number {
   return Math.min(1, Math.max(0.5, v));
 }
 
-/** Outcome of a chord-change strum (`StrumNote.isChange`). */
-export type ChangeResult = 'clean' | 'wrong' | 'missed';
-
-/** Stage 1 has no mic: `chordOk` is undefined and changes are judged on timing only. */
-export function changeResult(isChange: boolean, j: Judgement, chordOk?: boolean): ChangeResult | undefined {
-  if (!isChange) return undefined;
-  if (j === 'miss') return 'missed';
-  return chordOk === false ? 'wrong' : 'clean';
-}
