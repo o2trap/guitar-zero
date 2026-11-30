@@ -38,7 +38,7 @@ beforeAll(async () => {
       const song = renderEvalCase(c);
       const raw = analyzeRaw(essentia, wasm, song.samples, song.sampleRate, undefined, { includeScores: true });
       cases[mix].push({ c, song, raw });
-      await new Promise((r) => setImmediate(r));
+      await new Promise((r) => setTimeout(r, 0));
     }
   }
 }, 240_000);

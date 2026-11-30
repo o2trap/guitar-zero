@@ -34,9 +34,9 @@ beforeAll(async () => {
   };
   for (const mix of MIXES) {
     struct[mix] = run(alignCase(STRUCT_SONG, mix));
-    await new Promise((r) => setImmediate(r));
+    await new Promise((r) => setTimeout(r, 0));
     intro[mix] = run(alignCase(INTRO_SONG, mix));
-    await new Promise((r) => setImmediate(r));
+    await new Promise((r) => setTimeout(r, 0));
   }
 }, 240_000);
 
