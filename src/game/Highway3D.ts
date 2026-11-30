@@ -7,9 +7,15 @@
  * them whose length is proportional to the chord's duration. Glow is faked
  * with additive sprites/strips — no post-processing (iPad friendly).
  *
- * Usage (per frame): `highway.update(clock.now(), beatPhase)`.
- * Call `markJudged(index, j)` with the original event index (InputMatcher's
- * `MatchResult.index`) so hit cards pop and missed cards dim, then `flash(j)`.
+ * Strum markers (the scored targets, `LevelChart.strums`) are glowing chevrons
+ * across the track; chord-change strums are wider double chevrons. They are
+ * drawn with two pooled InstancedMeshes, so dense Pro charts (~6 strums/s)
+ * cost two draw calls.
+ *
+ * Usage: `highway.setLevel(level)`, then per frame
+ * `highway.update(clock.now(), beatPhase)`. On each judgement call
+ * `markJudged(strumIndex, j)` (InputMatcher's `MatchResult.index`, an index
+ * into `level.strums`) so hit markers pop / missed ones grey out, then `flash(j)`.
  *
  * If WebGL is unavailable the constructor does not throw: `available` is false
  * and every method is a no-op. Check `isWebGLAvailable()` up-front to show a
@@ -44,10 +50,19 @@ import {
   type Material,
   type Object3D,
 } from 'three';
-import type { ChordEvent, Judgement } from '../types';
+import type { ChordEvent, Judgement, LevelChart, StrumNote } from '../types';
 import { chordFamilyColor, chordQuality, hexToRgb } from './chordColors';
-import { isPlayable } from './inputMatcher';
-import { makeLayout, placeEvent, speed, visibleRange, type CardPlacement, type HighwayLayout } from './highwayLayout';
+import {
+  lowerBound,
+  makeLayout,
+  placeEvent,
+  placeStrum,
+  speed,
+  visibleRange,
+  type CardPlacement,
+  type HighwayLayout,
+  type StrumPlacement,
+} from './highwayLayout';
 
 export interface HighwayOptions {
   colorBlind: boolean;
@@ -117,6 +132,13 @@ const PYLON_SPACING = 6;
 const CHEVRON_PERIOD = 4;
 const GRID_CELL = 2.5;
 const LABEL_FONT = 'Orbitron, sans-serif';
+const MAX_MARKERS = 96; // per marker mesh; 2.5 s lookahead × 6 strums/s ≈ 15 visible
+const MARKER_TILT = 0.55; // radians tilted up from flat, toward the camera
+const MARKER_W = 3.8;
+const MARKER_D = 0.75;
+const CHANGE_W = TRACK_W * 0.94;
+const CHANGE_D = 1.05;
+const MISS_GREY = new Color(0.12, 0.12, 0.15);
 
 interface CardLook {
   texture: CanvasTexture;
@@ -141,8 +163,18 @@ interface PlayEvent {
   time: number;
   duration: number;
   chord: string;
+  /** Internal index of the strum at the card's start time, or -1. */
+  strum: number;
+}
+
+interface PlayStrum {
+  time: number;
+  chord: string;
+  isChange: boolean;
   orig: number;
 }
+
+const isChordPlayable = (chord: string | undefined) => !!chord && chord !== 'N';
 
 type JudgedState = 0 | 1 | 2; // 0 none, 1 hit, 2 miss
 
@@ -190,13 +222,17 @@ export class Highway3D {
   private speedMat!: ShaderMaterial;
   private particles!: Points;
   private particleGeo!: BufferGeometry;
+  private markers!: InstancedMesh;
+  private changeMarkers!: InstancedMesh;
 
   // chart
   private events: PlayEvent[] = [];
+  private maxDuration = 0;
+  private strums: PlayStrum[] = [];
   private judged: JudgedState[] = [];
   private hitAt: number[] = [];
   private origToIdx = new Map<number, number>();
-  private maxDuration = 0;
+  private readonly splace: StrumPlacement = { visible: false, z: 0, approach: 0 };
 
   // card pool
   private readonly pool: Slot[] = [];
@@ -272,6 +308,7 @@ export class Highway3D {
     this.buildBackground();
     this.buildTrack();
     this.buildHitLine();
+    this.buildMarkers();
     this.buildParticles();
     this.buildSpeedLines();
 
@@ -296,21 +333,46 @@ export class Highway3D {
 
   // ======================= public API =======================
 
-  /** Set the events to display. Events labelled 'N' are skipped. Order does not matter. */
-  setChart(events: readonly ChordEvent[]): void {
+  /**
+   * Show a level: chord cards (name, colour, sustain) from `level.chords`,
+   * scored strum markers from `level.strums`. Clears all judgements.
+   */
+  setLevel(level: Pick<LevelChart, 'chords' | 'strums'>): void {
+    this.setChart(level.chords, level.strums);
+  }
+
+  /**
+   * Lower-level form of `setLevel`. Chords labelled 'N' get no card. If
+   * `strums` is omitted, one chord-change strum is derived per chord.
+   * Order of either array does not matter; indices given to `markJudged`
+   * refer to the `strums` array as passed.
+   */
+  setChart(chords: readonly ChordEvent[], strums?: readonly StrumNote[]): void {
     if (!this.alive()) return;
-    this.events = events
-      .map((e, orig) => ({ time: e.time, duration: Math.max(0, e.duration || 0), chord: e.chord, orig, ok: isPlayable(e) }))
-      .filter((e) => e.ok)
-      .sort((a, b) => a.time - b.time || a.orig - b.orig)
-      .map(({ time, duration, chord, orig }) => ({ time, duration, chord, orig }));
-    this.judged = new Array<JudgedState>(this.events.length).fill(0);
-    this.hitAt = new Array<number>(this.events.length).fill(-1e9);
-    this.origToIdx = new Map(this.events.map((e, i) => [e.orig, i]));
+    const src: readonly StrumNote[] =
+      strums ?? chords.filter((c) => isChordPlayable(c.chord)).map((c) => ({ time: c.time, chord: c.chord, isChange: true }));
+    this.strums = src
+      .map((n, orig) => ({ time: n.time, chord: n.chord, isChange: !!n.isChange, orig }))
+      .filter((n) => Number.isFinite(n.time))
+      .sort((a, b) => a.time - b.time || a.orig - b.orig);
+    this.judged = new Array<JudgedState>(this.strums.length).fill(0);
+    this.hitAt = new Array<number>(this.strums.length).fill(-1e9);
+    this.origToIdx = new Map(this.strums.map((n, i) => [n.orig, i]));
+
+    this.events = chords
+      .filter((e) => isChordPlayable(e.chord) && Number.isFinite(e.time))
+      .map((e) => ({ time: e.time, duration: Math.max(0, e.duration || 0), chord: e.chord, strum: -1 }))
+      .sort((a, b) => a.time - b.time);
+    // Link each card to the strum at its start (within 60 ms) so it can pop / grey with it.
+    for (const e of this.events) {
+      const k = lowerBound(this.strums, e.time - 0.06);
+      if (k < this.strums.length && Math.abs(this.strums[k].time - e.time) <= 0.06) e.strum = k;
+    }
     this.maxDuration = this.events.reduce((m, e) => Math.max(m, e.duration), 0);
-    for (const s of this.slotByEvent.values()) this.releaseSlot(s);
+    for (const sl of this.slotByEvent.values()) this.releaseSlot(sl);
     this.slotByEvent.clear();
     for (const e of this.events) this.lookFor(e.chord); // pre-build textures
+    for (const n of this.strums) this.lookFor(n.chord);
   }
 
   /** Clear hit/miss marks (e.g. on restart / seek back). */
@@ -321,10 +383,10 @@ export class Highway3D {
   }
 
   /**
-   * Mark an event (index into the array given to `setChart`) as hit or missed.
-   * Hit cards pop at the hit line and their sustain trail lights up; missed
-   * cards turn grey. Call before `flash()` to tint the particle burst with the
-   * chord colour.
+   * Mark a strum (index into `level.strums`, i.e. InputMatcher's
+   * `MatchResult.index`) as hit or missed. Hit markers pop at the hit line
+   * (and the chord card, if this strum starts it); missed ones turn grey.
+   * Call before `flash()` to tint the particle burst with the chord colour.
    */
   markJudged(index: number, j: Judgement): void {
     if (!this.alive()) return;
@@ -333,7 +395,7 @@ export class Highway3D {
     this.judged[i] = j === 'miss' ? 2 : 1;
     if (j !== 'miss') {
       this.hitAt[i] = nowMs();
-      this.lastHitColor.copy(this.lookFor(this.events[i].chord).color);
+      this.lastHitColor.copy(this.lookFor(this.strums[i].chord).color);
       this.lastHitColorAt = nowMs();
     }
   }
@@ -405,6 +467,7 @@ export class Highway3D {
     // --- cards ---
     for (const look of this.looks.values()) look.glowMat.opacity = 0.45 + 0.35 * pulse;
     this.updateCards(t, wall);
+    this.updateMarkers(t, wall);
 
     // --- particles ---
     this.updateParticles(dt);
@@ -819,8 +882,9 @@ export class Highway3D {
     texture.colorSpace = SRGBColorSpace;
     texture.anisotropy = Math.min(4, this.renderer.capabilities.getMaxAnisotropy());
     const color = new Color(hex);
+    // Cards write depth (alpha-tested) so strum markers behind a nearer card are hidden.
     const cardMat = new MeshBasicMaterial({
-      map: texture, transparent: true, depthWrite: false, toneMapped: false, blending: NormalBlending,
+      map: texture, transparent: true, depthWrite: true, alphaTest: 0.1, toneMapped: false, blending: NormalBlending,
     });
     const missMat = new MeshBasicMaterial({
       map: texture, color: 0x5a5a66, transparent: true, opacity: 0.55, depthWrite: false, toneMapped: false,
@@ -893,9 +957,11 @@ export class Highway3D {
     const { start, end } = visibleRange(this.events, songTime, this.layout, this.maxDuration);
     for (let i = start; i < end; i++) {
       const ev = this.events[i];
-      const state = this.judged[i];
-      const p = placeEvent(ev, songTime, this.layout, state === 1, this.place);
-      const popT = (wall - this.hitAt[i]) / POP_MS;
+      // A card follows the judgement of the strum that starts it; cards without
+      // one are treated as consumed when they reach the hit line.
+      const state: JudgedState = ev.strum >= 0 ? this.judged[ev.strum] : 0;
+      const p = placeEvent(ev, songTime, this.layout, state === 1 || ev.strum < 0, this.place);
+      const popT = ev.strum >= 0 ? (wall - this.hitAt[ev.strum]) / POP_MS : -1;
       const popping = state === 1 && popT >= 0 && popT < 1;
       if (!p.visible && !popping) continue;
 
@@ -933,7 +999,7 @@ export class Highway3D {
         slot.trail.visible = true;
         slot.trail.position.z = p.trailNearZ;
         slot.trail.scale.z = p.trailLength;
-        slot.trail.material = state === 2 ? this.missTrailMat : state === 1 && p.headZ >= 0 ? look.trailLitMat : look.trailMat;
+        slot.trail.material = state === 2 ? this.missTrailMat : p.headZ >= 0 ? look.trailLitMat : look.trailMat;
       } else {
         slot.trail.visible = false;
       }
@@ -943,6 +1009,75 @@ export class Highway3D {
         this.releaseSlot(slot);
         this.slotByEvent.delete(idx);
       }
+    }
+  }
+
+  // ---------- strum markers ----------
+
+  private buildMarkers(): void {
+    const geo = this.track(new PlaneGeometry(1, 1));
+    geo.rotateX(-Math.PI / 2 + MARKER_TILT);
+    geo.translate(0, 0.06 + Math.sin(MARKER_TILT) * 0.5, 0);
+    const make = (tex: CanvasTexture) => {
+      const mat = this.trackMatl(
+        new MeshBasicMaterial({
+          map: this.trackTex(tex), transparent: true, blending: AdditiveBlending,
+          depthWrite: false, toneMapped: false,
+        }),
+      );
+      const mesh = new InstancedMesh(geo, mat, MAX_MARKERS);
+      mesh.frustumCulled = false;
+      mesh.renderOrder = 8;
+      for (let k = 0; k < MAX_MARKERS; k++) mesh.setColorAt(k, WHITE); // create instanceColor up-front
+      mesh.count = 0;
+      this.scene.add(mesh);
+      return mesh;
+    };
+    this.markers = make(makeChevronTexture(false));
+    this.changeMarkers = make(makeChevronTexture(true));
+  }
+
+  private updateMarkers(songTime: number, wall: number): void {
+    const { start, end } = visibleRange(this.strums, songTime, this.layout, 0);
+    let n = 0;
+    let c = 0;
+    for (let i = start; i < end; i++) {
+      const st = this.strums[i];
+      const state = this.judged[i];
+      const popT = (wall - this.hitAt[i]) / POP_MS;
+      const popping = state === 1 && popT >= 0 && popT < 1;
+      const p = placeStrum(st.time, songTime, this.layout, state === 1, this.splace);
+      if (!p.visible && !popping) continue;
+      const mesh = st.isChange ? this.changeMarkers : this.markers;
+      const k = st.isChange ? c : n;
+      if (k >= MAX_MARKERS) continue;
+      let w = st.isChange ? CHANGE_W : MARKER_W;
+      let d = st.isChange ? CHANGE_D : MARKER_D;
+      const col = this.tmpColor.copy(this.lookFor(st.chord).color).lerp(WHITE, st.isChange ? 0.4 : 0.2);
+      let z = p.z;
+      if (popping) {
+        w *= 1 + 0.5 * popT;
+        d *= 1 + 0.8 * popT;
+        z = Math.min(z, 0);
+        col.lerp(WHITE, 0.6).multiplyScalar(1 - popT);
+      } else if (state === 2) {
+        col.copy(MISS_GREY);
+      } else {
+        // Brighten as it approaches so near markers read clearly.
+        col.multiplyScalar(0.55 + 0.45 * p.approach);
+      }
+      this.tmpMat.makeScale(w, d, d);
+      this.tmpMat.setPosition(0, 0, z);
+      mesh.setMatrixAt(k, this.tmpMat);
+      mesh.setColorAt(k, col);
+      if (st.isChange) c++;
+      else n++;
+    }
+    this.markers.count = n;
+    this.changeMarkers.count = c;
+    for (const m of [this.markers, this.changeMarkers]) {
+      m.instanceMatrix.needsUpdate = true;
+      if (m.instanceColor) m.instanceColor.needsUpdate = true;
     }
   }
 
@@ -1157,6 +1292,46 @@ function makeTrailTexture(): CanvasTexture {
     g.addColorStop(1, 'rgba(255,255,255,0)');
     ctx.fillStyle = g;
     ctx.fillRect(0, 0, 64, 4);
+  }
+  const t = new CanvasTexture(c);
+  t.colorSpace = SRGBColorSpace;
+  return t;
+}
+
+/**
+ * Strum marker: a glowing chevron pointing at the player (texture bottom = near
+ * side). Change markers get a second chevron and a full-width bar.
+ */
+function makeChevronTexture(change: boolean): CanvasTexture {
+  const W = 256;
+  const H = 96;
+  const c = makeCanvas(W, H);
+  const ctx = c.getContext('2d');
+  if (ctx) {
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    const chevron = (y: number, lw: number, alpha: number) => {
+      ctx.beginPath();
+      ctx.moveTo(14, y - 26);
+      ctx.lineTo(W / 2, y);
+      ctx.lineTo(W - 14, y - 26);
+      ctx.save();
+      ctx.shadowColor = 'rgba(255,255,255,1)';
+      ctx.shadowBlur = 14;
+      ctx.strokeStyle = `rgba(255,255,255,${alpha * 0.55})`;
+      ctx.lineWidth = lw * 2.2;
+      ctx.stroke();
+      ctx.restore();
+      ctx.strokeStyle = `rgba(255,255,255,${alpha})`;
+      ctx.lineWidth = lw;
+      ctx.stroke();
+    };
+    if (change) {
+      chevron(H - 14, 9, 1);
+      chevron(H - 44, 6, 0.6);
+    } else {
+      chevron(H - 22, 8, 1);
+    }
   }
   const t = new CanvasTexture(c);
   t.colorSpace = SRGBColorSpace;

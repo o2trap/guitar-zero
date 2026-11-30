@@ -14,7 +14,7 @@ export function AnalyzeScreen({ file, onDone, onCancel }: { file: File; onDone: 
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
   // One job per (file, attempt) even under StrictMode's double effects.
-  const job = useRef<{ key: string; promise: Promise<JobResult> } | null>(null);
+  const job = useRef<{ key: string; promise: Promise<JobResult>; abort: AbortController } | null>(null);
   const progressCb = useRef(setProgress);
   progressCb.current = setProgress;
   const doneRef = useRef(onDone);
@@ -23,7 +23,8 @@ export function AnalyzeScreen({ file, onDone, onCancel }: { file: File; onDone: 
   useEffect(() => {
     const key = `${file.name}:${file.size}:${file.lastModified}:${attempt}`;
     if (job.current?.key !== key) {
-      job.current = { key, promise: runAnalyzeJob(file, (p) => progressCb.current(p)) };
+      const abort = new AbortController();
+      job.current = { key, abort, promise: runAnalyzeJob(file, (p) => progressCb.current(p), abort.signal) };
     }
     let cancelled = false;
     job.current.promise.then(
@@ -44,6 +45,11 @@ export function AnalyzeScreen({ file, onDone, onCancel }: { file: File; onDone: 
     };
   }, [file, attempt]);
 
+  const cancel = () => {
+    job.current?.abort.abort();
+    onCancel();
+  };
+
   const nav = useMenuNav({
     count: error ? 2 : 1,
     orientation: 'horizontal',
@@ -51,9 +57,9 @@ export function AnalyzeScreen({ file, onDone, onCancel }: { file: File; onDone: 
       if (error && i === 0) {
         setError(null);
         setAttempt((a) => a + 1);
-      } else onCancel();
+      } else cancel();
     },
-    onBack: onCancel,
+    onBack: cancel,
   });
 
   const pct = Math.round(progress.progress * 100);

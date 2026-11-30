@@ -135,3 +135,29 @@ export function visibleRange(
   const end = lowerBound(events, songTime + layout.lookahead + 1e-6);
   return { start, end: Math.max(start, end) };
 }
+
+export interface StrumPlacement {
+  visible: boolean;
+  z: number;
+  /** 0 at the far end → 1 at the hit line (clamped). */
+  approach: number;
+}
+
+/**
+ * Where to draw a strum marker. Hit (`consumed`) markers vanish at the hit line;
+ * un-hit ones continue to `pastZ`.
+ */
+export function placeStrum(
+  time: number,
+  songTime: number,
+  layout: HighwayLayout,
+  consumed = false,
+  out?: StrumPlacement,
+): StrumPlacement {
+  const o: StrumPlacement = out ?? { visible: false, z: 0, approach: 0 };
+  const z = zForTime(time, songTime, layout);
+  o.z = z;
+  o.approach = Math.min(1, Math.max(0, 1 + z / layout.trackLength));
+  o.visible = z >= -layout.trackLength && z <= (consumed ? 0 : layout.pastZ);
+  return o;
+}

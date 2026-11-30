@@ -16,6 +16,7 @@
  *  5. Segments: merge runs, absorb blips < 0.35 s, re-place each chord->chord boundary using the
  *     unsmoothed per-frame chroma (see refine.ts; undoes the window's smearing), and snap boundaries to the nearest beat (within
  *     min(0.25 s, 35% of a beat)) when beat confidence is decent.
+ *  6. Levels: beginner / advanced / pro chord lists + strum targets (see difficulty.ts).
  *
  * Why frame-based ChordsDetection + snapping rather than ChordsDetectionBeats: ChordsDetectionBeats
  * forces every boundary onto a tracked beat and degrades badly when beat tracking is off (rubato,
@@ -25,6 +26,7 @@
 import type { AnalysisProgress, BeatInfo, Chart, ChordLabel } from '../types';
 import type { EssentiaInstance, EssentiaWASMModule, VectorFloat } from './essentiaTypes';
 import { resample } from './resample';
+import { buildAllLevels } from './difficulty';
 import { refineBoundaries } from './refine';
 import { NO_CHORD, framesToEvents, medianInterval } from './segments';
 
@@ -93,8 +95,9 @@ export function analyzeSamples(
   report('decode', 1);
 
   if (x.length < FRAME_SIZE) {
+    const beat = fallbackBeats(duration);
     report('done', 1);
-    return { chords: [], beat: fallbackBeats(duration), duration, version: ANALYSIS_VERSION };
+    return { chords: [], beat, duration, levels: buildAllLevels([], beat, duration), version: ANALYSIS_VERSION };
   }
 
   const beat = detectBeats(essentia, x, (f) => report('beats', f));
@@ -114,8 +117,9 @@ export function analyzeSamples(
     beats: snap ? beat.beats : undefined,
     refine: options.refineBoundaries === false ? undefined : (evs) => refineBoundaries(evs, hpcp, hop),
   });
+  const levels = buildAllLevels(chords, beat, duration);
   report('done', 1);
-  return { chords, beat, duration, version: ANALYSIS_VERSION };
+  return { chords, beat, duration, levels, version: ANALYSIS_VERSION };
 }
 
 /* ------------------------------------------------------------------------------------------ */

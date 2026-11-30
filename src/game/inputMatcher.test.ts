@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { InputMatcher, playableCount } from './inputMatcher';
+import { InputMatcher } from './inputMatcher';
 import { windowsFor } from './scoring';
-import type { ChordEvent } from '../types';
+import type { StrumNote } from '../types';
 
-const W = windowsFor('medium'); // perfect 0.09, good 0.18
-const ev = (time: number, chord = 'C', duration = 1): ChordEvent => ({ time, duration, chord });
+const W = windowsFor('advanced'); // perfect 0.09, good 0.18
+const ev = (time: number, chord = 'C', isChange = false): StrumNote => ({ time, chord, isChange });
 
 describe('InputMatcher', () => {
   it('judges early and late hits by timing', () => {
@@ -60,14 +60,28 @@ describe('InputMatcher', () => {
     expect(m.hit(3.0)).toBeNull();
   });
 
-  it('reports original indices for unsorted input and skips "N"', () => {
-    const events = [ev(3, 'G'), ev(1, 'C'), ev(2, 'N'), ev(2, 'Am')];
-    const m = new InputMatcher(events, W);
-    expect(m.total).toBe(3);
-    expect(playableCount(events)).toBe(3);
+  it('reports original indices for unsorted input; total = strums.length', () => {
+    const strums = [ev(3, 'G', true), ev(1, 'C', true), ev(2, 'C'), ev(2.5, 'Am', true)];
+    const m = new InputMatcher(strums, W);
+    expect(m.total).toBe(4);
     expect(m.hit(1)?.index).toBe(1);
-    expect(m.hit(2)?.index).toBe(3);
-    expect(m.hit(3)?.event.chord).toBe('G');
+    expect(m.hit(2)?.index).toBe(2);
+    expect(m.hit(2.5)?.index).toBe(3);
+    expect(m.hit(3)?.note).toMatchObject({ chord: 'G', isChange: true });
+  });
+
+  it('handles dense pro 8th-note strums (~6 per second)', () => {
+    const pro = windowsFor('pro');
+    const strums = Array.from({ length: 12 }, (_, i) => ev(1 + i / 6));
+    const m = new InputMatcher(strums, pro);
+    const hits = strums.map((s, i) => m.hit(s.time + (i % 2 ? 0.03 : -0.06)));
+    expect(hits.map((h) => h?.index)).toEqual(strums.map((_, i) => i));
+    expect(hits.map((h) => h?.judgement)).toEqual(strums.map((_, i) => (i % 2 ? 'perfect' : 'good')));
+  });
+
+  it('works with any {time} targets', () => {
+    const m = new InputMatcher([{ time: 1 }, { time: 2 }], W);
+    expect(m.hit(2.01)?.index).toBe(1);
   });
 
   it('chordOk=false → Miss by default, consuming the event', () => {

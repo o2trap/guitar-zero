@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_LAYOUT, lowerBound, makeLayout, placeEvent, speed, sustainLength, visibleRange, zForTime } from './highwayLayout';
+import { DEFAULT_LAYOUT, lowerBound, makeLayout, placeEvent, placeStrum, speed, sustainLength, visibleRange, zForTime } from './highwayLayout';
 
 const L = makeLayout(); // lookahead 2.5, trackLength 60 → 24 u/s
 
@@ -65,5 +65,21 @@ describe('highwayLayout', () => {
     // long sustains pull the start back
     expect(visibleRange(events, 4, L, 2)).toEqual({ start: 2, end: 7 });
     expect(visibleRange([], 4, L)).toEqual({ start: 0, end: 0 });
+  });
+
+  it('places strum markers: visible from the far end to pastZ (hit ones to the hit line)', () => {
+    expect(placeStrum(12.5, 10, L)).toMatchObject({ visible: true, z: -60, approach: 0 });
+    expect(placeStrum(12.6, 10, L).visible).toBe(false);
+    expect(placeStrum(10, 10, L)).toMatchObject({ visible: true, approach: 1 });
+    const past = placeStrum(10, 10.1, L);
+    expect(past.z).toBeCloseTo(2.4);
+    expect(past.visible).toBe(true);
+    expect(placeStrum(10, 10.1, L, true).visible).toBe(false);
+    expect(placeStrum(10, 10.2, L).visible).toBe(false); // beyond pastZ = 3
+  });
+
+  it('8th-note strums at 180 bpm stay ≥ 3.5 world units apart', () => {
+    const gap = zForTime(10, 10, L) - zForTime(10 + 60 / 180 / 2, 10, L);
+    expect(gap).toBeGreaterThanOrEqual(3.5);
   });
 });

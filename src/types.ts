@@ -104,14 +104,31 @@ export interface TimingWindows {
   good: number;
 }
 
+export interface ChangeSummary {
+  /** Chord changes hit on time with the right chord (or on time when chords aren't checked). */
+  clean: number;
+  missed: number;
+  total: number;
+  /** 0..1 */
+  accuracy: number;
+  /** False when no chord detection was available (tap mode) — changes were judged on timing only. */
+  chordChecked: boolean;
+}
+
 export interface ScoreSummary {
   score: number;
   maxCombo: number;
+  /** Strum timing tallies. */
   perfect: number;
   good: number;
   miss: number;
+  /** Number of strum targets. */
   total: number;
-  /** 0..1 */
+  /** 0..1 strum timing accuracy: (perfect + 0.5*good) / total. */
+  strumAccuracy: number;
+  /** Chord-change track. */
+  changes: ChangeSummary;
+  /** 0..1 overall = 0.6*strumAccuracy + 0.4*changes.accuracy. Grade and stars come from this. */
   accuracy: number;
   grade: Grade;
   stars: number;

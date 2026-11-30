@@ -4,11 +4,13 @@
  * the app can replay without re-upload or re-analysis.
  */
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
-import { DEFAULT_SETTINGS, type BestScore, type Difficulty, type Settings, type SongRecord } from '../types';
+import { DEFAULT_SETTINGS, DIFFICULTIES, type BestScore, type Difficulty, type Settings, type SongRecord } from '../types';
+import { migrateSettingsDifficulty, migrateSong } from './migrate';
 import { requestPersistence } from './persist';
 
 const DB_NAME = 'guitar-zero';
-const DB_VERSION = 1;
+/** v2: charts carry per-level data (`chart.levels`); old records are upgraded lazily on read. */
+const DB_VERSION = 2;
 const SETTINGS_KEY = 'settings';
 
 interface GZSchema extends DBSchema {
@@ -54,14 +56,33 @@ export async function closeDB(): Promise<void> {
   }
 }
 
+/** Upgrade an old record in memory and write it back (best effort). */
+async function current(rec: SongRecord): Promise<SongRecord> {
+  let up: SongRecord | null = null;
+  try {
+    up = migrateSong(rec);
+  } catch (err) {
+    console.warn('Could not migrate song', rec.id, err);
+  }
+  if (!up) return rec;
+  try {
+    await (await db()).put('songs', up);
+  } catch {
+    /* keep the in-memory upgrade even if the write fails */
+  }
+  return up;
+}
+
 /** Newest first. */
 export async function listSongs(): Promise<SongRecord[]> {
   const all = await (await db()).getAll('songs');
-  return all.sort((a, b) => b.createdAt - a.createdAt);
+  const up = await Promise.all(all.map(current));
+  return up.sort((a, b) => b.createdAt - a.createdAt);
 }
 
 export async function getSong(id: string): Promise<SongRecord | undefined> {
-  return (await db()).get('songs', id);
+  const rec = await (await db()).get('songs', id);
+  return rec ? current(rec) : undefined;
 }
 
 export async function countSongs(): Promise<number> {
@@ -140,15 +161,13 @@ export async function saveBest(id: string, d: Difficulty, score: BestScore): Pro
   return isBest;
 }
 
-const DIFFS: Difficulty[] = ['easy', 'medium', 'hard'];
-
 function clamp(v: unknown, lo: number, hi: number, fallback: number): number {
   return typeof v === 'number' && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : fallback;
 }
 
 /** Merge whatever is stored over defaults, dropping invalid values. */
 export function sanitizeSettings(raw: Partial<Settings> | undefined | null): Settings {
-  const r = raw ?? {};
+  const r = migrateSettingsDifficulty(raw) ?? {};
   const d = DEFAULT_SETTINGS;
   return {
     reducedMotion: typeof r.reducedMotion === 'boolean' ? r.reducedMotion : d.reducedMotion,
@@ -156,7 +175,7 @@ export function sanitizeSettings(raw: Partial<Settings> | undefined | null): Set
     effectsVolume: clamp(r.effectsVolume, 0, 1, d.effectsVolume),
     musicVolume: clamp(r.musicVolume, 0, 1, d.musicVolume),
     latencyOffsetMs: Math.round(clamp(r.latencyOffsetMs, -200, 200, d.latencyOffsetMs)),
-    difficulty: DIFFS.includes(r.difficulty as Difficulty) ? (r.difficulty as Difficulty) : d.difficulty,
+    difficulty: DIFFICULTIES.includes(r.difficulty as Difficulty) ? (r.difficulty as Difficulty) : d.difficulty,
     highwayTheme: typeof r.highwayTheme === 'string' ? r.highwayTheme : d.highwayTheme,
   };
 }

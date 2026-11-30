@@ -2,12 +2,17 @@
  * Scoring rules for Guitar Zero.
  *
  * Timing windows (half-widths, i.e. ±):
- *   easy   — Perfect ±150 ms, Good ±300 ms. Learners are still finding the chord
- *            shape while strumming, so we are generous.
- *   medium — Perfect ±90 ms,  Good ±180 ms. Roughly "on the beat" at 120 bpm
- *            (one 16th note = 125 ms).
- *   hard   — Perfect ±50 ms,  Good ±110 ms. Tight, but still above typical
- *            browser input/audio jitter (~10–20 ms).
+ *   beginner — Perfect ±150 ms, Good ±300 ms. Learners are still finding the
+ *              chord shape while strumming (and strums are sparse), so we are generous.
+ *   advanced — Perfect ±90 ms,  Good ±180 ms. Roughly "on the beat" at 120 bpm
+ *              (one 16th note = 125 ms).
+ *   pro      — Perfect ±50 ms,  Good ±110 ms. Tight, but still above typical
+ *              browser input/audio jitter (~10–20 ms). Pro has 8th-note strums
+ *              (~170 ms apart at 180 bpm); neighbouring Good windows may touch,
+ *              and the matcher always picks the nearest un-hit strum.
+ *
+ * Scored targets are the level's STRUMS (`LevelChart.strums`), so construct
+ * `new ScoreKeeper(level.strums.length, difficulty)`.
  *
  * Multiplier: ×1, ×2 from 10 combo, ×4 from 25, ×8 from 50. The multiplier is
  * computed from the combo *including* the hit being registered, so the 10th
@@ -21,14 +26,14 @@
 import type { Difficulty, Grade, Judgement, ScoreSummary, TimingWindows } from '../types';
 
 const WINDOWS: Record<Difficulty, TimingWindows> = {
-  easy: { perfect: 0.15, good: 0.3 },
-  medium: { perfect: 0.09, good: 0.18 },
-  hard: { perfect: 0.05, good: 0.11 },
+  beginner: { perfect: 0.15, good: 0.3 },
+  advanced: { perfect: 0.09, good: 0.18 },
+  pro: { perfect: 0.05, good: 0.11 },
 };
 
 /** Timing windows (seconds, half-widths) for a difficulty. Returns a fresh copy. */
 export function windowsFor(d: Difficulty): TimingWindows {
-  const w = WINDOWS[d] ?? WINDOWS.medium;
+  const w = WINDOWS[d] ?? WINDOWS.advanced;
   return { perfect: w.perfect, good: w.good };
 }
 
@@ -102,7 +107,7 @@ export interface ScoreKeeperOptions {
 
 const CROWD_START = 0.5;
 const CROWD_GAIN: Record<Judgement, number> = { perfect: 0.03, good: 0.015, miss: 0 };
-const CROWD_MISS_PENALTY: Record<Difficulty, number> = { easy: 0.05, medium: 0.08, hard: 0.1 };
+const CROWD_MISS_PENALTY: Record<Difficulty, number> = { beginner: 0.05, advanced: 0.08, pro: 0.1 };
 const ZERO_GAIN: Record<Judgement, number> = { perfect: 0.04, good: 0.02, miss: 0 };
 const ZERO_STREAK_BONUS = 0.05; // every 10 combo
 const ZERO_MISS_PENALTY = 0.1;
@@ -112,6 +117,7 @@ const clamp01 = (v: number) => (v < 0 ? 0 : v > 1 ? 1 : v);
 
 export class ScoreKeeper {
   readonly windows: TimingWindows;
+  /** Number of scored targets (strums). */
   readonly eventCount: number;
   readonly difficulty: Difficulty;
   readonly zeroDurationEvents: number;
@@ -157,7 +163,7 @@ export class ScoreKeeper {
     if (j === 'miss') {
       this._miss++;
       this._combo = 0;
-      this._crowd = clamp01(this._crowd - CROWD_MISS_PENALTY[this.difficulty]);
+      this._crowd = clamp01(this._crowd - (CROWD_MISS_PENALTY[this.difficulty] ?? 0.08));
       if (!zeroWasActive) this._zeroMeter = clamp01(this._zeroMeter - ZERO_MISS_PENALTY);
     } else {
       if (j === 'perfect') this._perfect++;
@@ -202,7 +208,7 @@ export class ScoreKeeper {
   }
 
   /**
-   * End-of-song summary. `total` is the chart's event count (or the number of
+   * End-of-song summary. `total` is the strum count (or the number of
    * judgements if more were registered); events never registered count as misses.
    */
   summary(): ScoreSummary {

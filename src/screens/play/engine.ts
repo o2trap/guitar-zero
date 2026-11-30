@@ -4,7 +4,7 @@
  * forwards input. Per-frame values go straight to CSS variables on `root`.
  */
 import { sfx } from '../../audio/sfx';
-import type { ChordEvent, Difficulty, Judgement, ScoreSummary } from '../../types';
+import type { Judgement, LevelChart, ScoreSummary } from '../../types';
 import { pulseFromPhase } from '../../ui/beat';
 import { GameSession, Highway3D, SongClock, type Judged } from './gameBridge';
 import {
@@ -51,10 +51,10 @@ export interface EngineCallbacks {
 export interface EngineOptions {
   ctx: AudioContext;
   buffer: AudioBuffer;
-  events: ChordEvent[];
+  /** Pre-built level: `chords` drive the diagrams, `strums` are scored. */
+  level: LevelChart;
   beats: number[];
   duration: number;
-  difficulty: Difficulty;
   canvas: HTMLCanvasElement | null;
   root: HTMLElement;
   colorBlind: boolean;
@@ -91,16 +91,16 @@ export class PlayEngine {
   constructor(o: EngineOptions) {
     this.o = o;
     this.latencyMs = o.latencyOffsetMs;
-    this.times = o.events.map((e) => e.time);
+    this.times = o.level.chords.map((e) => e.time);
     this.clock = new SongClock(o.ctx);
-    this.session = new GameSession(o.events, o.difficulty);
+    this.session = new GameSession(o.level);
     this.gain = o.ctx.createGain();
     this.gain.gain.value = o.musicVolume;
     this.gain.connect(o.ctx.destination);
     if (o.canvas) {
       const hw = new Highway3D(o.canvas, { colorBlind: o.colorBlind, reducedMotion: o.reducedMotion, theme: o.theme });
       if (hw.available) {
-        hw.setChart(o.events);
+        hw.setLevel(o.level);
         this.highway = hw;
       } else hw.dispose();
     }
@@ -196,7 +196,7 @@ export class PlayEngine {
       return;
     }
 
-    const w = chordWindowAt(this.o.events, this.times, t);
+    const w = chordWindowAt(this.o.level.chords, this.times, t);
     root.setProperty('--approach', w.next ? Math.max(0, Math.min(1, 1 - w.nextIn / 2)).toFixed(3) : '0');
     this.pushHud(w.current?.chord ?? null, w.next?.chord ?? null);
   };

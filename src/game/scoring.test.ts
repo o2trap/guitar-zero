@@ -4,22 +4,22 @@ import type { Judgement } from '../types';
 
 describe('windowsFor', () => {
   it('gets tighter with difficulty', () => {
-    const e = windowsFor('easy');
-    const m = windowsFor('medium');
-    const h = windowsFor('hard');
+    const e = windowsFor('beginner');
+    const m = windowsFor('advanced');
+    const h = windowsFor('pro');
     expect(e).toEqual({ perfect: 0.15, good: 0.3 });
     expect(m).toEqual({ perfect: 0.09, good: 0.18 });
     expect(h).toEqual({ perfect: 0.05, good: 0.11 });
     for (const w of [e, m, h]) expect(w.perfect).toBeLessThan(w.good);
   });
   it('returns a copy', () => {
-    windowsFor('easy').perfect = 99;
-    expect(windowsFor('easy').perfect).toBe(0.15);
+    windowsFor('beginner').perfect = 99;
+    expect(windowsFor('beginner').perfect).toBe(0.15);
   });
 });
 
 describe('judge', () => {
-  const w = windowsFor('hard');
+  const w = windowsFor('pro');
   it('handles boundaries inclusively, early and late', () => {
     expect(judge(0, w)).toBe('perfect');
     expect(judge(0.05, w)).toBe('perfect');
@@ -70,7 +70,7 @@ describe('grades and stars', () => {
 
 describe('ScoreKeeper', () => {
   it('awards base points and applies the multiplier from the hit that reaches the threshold', () => {
-    const sk = new ScoreKeeper(100, 'medium');
+    const sk = new ScoreKeeper(100, 'advanced');
     const r1 = sk.register('perfect');
     expect(r1).toMatchObject({ points: 100, combo: 1, multiplier: 1 });
     expect(sk.register('good')).toMatchObject({ points: 50, combo: 2, multiplier: 1 });
@@ -85,7 +85,7 @@ describe('ScoreKeeper', () => {
   });
 
   it('miss scores 0 and resets combo', () => {
-    const sk = new ScoreKeeper(10, 'easy');
+    const sk = new ScoreKeeper(10, 'beginner');
     for (let i = 0; i < 12; i++) sk.register('perfect');
     expect(sk.multiplier).toBe(2);
     const r = sk.register('miss');
@@ -96,7 +96,7 @@ describe('ScoreKeeper', () => {
   });
 
   it('crowd starts at 0.5, rises on hits, drops on misses, clamps to 0..1', () => {
-    const sk = new ScoreKeeper(10, 'medium');
+    const sk = new ScoreKeeper(10, 'advanced');
     expect(sk.crowd).toBe(0.5);
     sk.register('perfect');
     expect(sk.crowd).toBeGreaterThan(0.5);
@@ -110,7 +110,7 @@ describe('ScoreKeeper', () => {
   });
 
   it('summary: accuracy, grade, stars; unplayed events count as misses', () => {
-    const sk = new ScoreKeeper(10, 'medium');
+    const sk = new ScoreKeeper(10, 'advanced');
     const seq: Judgement[] = ['perfect', 'perfect', 'perfect', 'perfect', 'perfect', 'perfect', 'good', 'good', 'miss'];
     seq.forEach((j) => sk.register(j));
     const s = sk.summary();
@@ -126,15 +126,15 @@ describe('ScoreKeeper', () => {
   });
 
   it('all perfect → S / 5 stars; empty chart → 0 accuracy', () => {
-    const sk = new ScoreKeeper(5, 'hard');
+    const sk = new ScoreKeeper(5, 'pro');
     for (let i = 0; i < 5; i++) sk.register('perfect');
     expect(sk.summary()).toMatchObject({ accuracy: 1, grade: 'S', stars: 5, miss: 0 });
-    expect(new ScoreKeeper(0, 'hard').summary()).toMatchObject({ accuracy: 0, total: 0, grade: 'C' });
+    expect(new ScoreKeeper(0, 'pro').summary()).toMatchObject({ accuracy: 0, total: 0, grade: 'C' });
   });
 
   describe('Zero Mode', () => {
     it('fills with streaks, activates when full, doubles points, then drains', () => {
-      const sk = new ScoreKeeper(200, 'medium', { zeroDurationEvents: 4 });
+      const sk = new ScoreKeeper(200, 'advanced', { zeroDurationEvents: 4 });
       expect(sk.activateZero()).toBe(false);
       let n = 0;
       while (sk.zeroMeter < 1 && n < 100) { sk.register('perfect'); n++; }
@@ -160,7 +160,7 @@ describe('ScoreKeeper', () => {
     });
 
     it('miss drains the meter when inactive', () => {
-      const sk = new ScoreKeeper(50, 'easy');
+      const sk = new ScoreKeeper(50, 'beginner');
       for (let i = 0; i < 5; i++) sk.register('perfect');
       const m = sk.zeroMeter;
       sk.register('miss');
@@ -169,7 +169,7 @@ describe('ScoreKeeper', () => {
   });
 
   it('reset clears state', () => {
-    const sk = new ScoreKeeper(5, 'easy');
+    const sk = new ScoreKeeper(5, 'beginner');
     sk.register('perfect');
     sk.reset();
     expect(sk.score).toBe(0);
