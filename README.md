@@ -145,7 +145,13 @@ The parser understands chord-over-lyrics sheets (lyrics, tabs and site clutter a
 
 **Capo:** "Capo 2", "capo on 3rd fret", `{capo: 3}`… is detected. Chord sheets show the *shapes*; with a capo the song *sounds* higher, so the game uses the sounding chords (written + capo). Adjust **Capo** and **Transpose** before using the chords if the sheet's key doesn't match the recording.
 
-**Use these chords** spreads the sheet's chords over the song and opens the editor so you can fix the timing. For now this uses a simple placeholder alignment (`naiveAlign` in `src/sheet/align.ts`: the sheet's chords in order on the beat grid, preferring the automatic chord changes, every chord at least one beat); lining the sheet up with the actual audio is planned.
+**Use these chords** lines the sheet up with the recording, then opens the editor so you can check the timing:
+
+- **File songs with stored audio:** the song is analysed once more in the background with per-beat chord evidence (*Listening to the song… 42%*, the first time only: the evidence stays in memory for the session, so changing the capo / transpose and trying again is instant). The aligner (`src/sheet/hmmAlign.ts`) walks through the sheet's chords in order over the beat grid with a hidden semi-Markov model: each chord lasts at least about a beat, bar notation (`| C . . . |`) sets its expected length, a chord can be skipped (at a cost), and music the sheet doesn't cover (a count-in, an intro it leaves out, a break) is absorbed and keeps the automatic chords. Sheets often list each section only once: the **section-aware** mode lets the song jump back to the start of any section at a section boundary, so a sheet with *Verse / Chorus / Bridge* still lines up with *Verse Chorus Verse Chorus Bridge Chorus*; it is used only when it explains the audio clearly better than reading the sheet straight through. Chord boundaries land on beats.
+- **Doesn't match?** The alignment is compared with what the analysis hears on its own. If the sheet doesn't seem to fit the recording (wrong song, wrong key, capo mix-up) you're told before anything changes, and every transposition (±1…±11 semitones) is tried: *Moved −2 semitones they fit 98%… — Transpose −2 and use*. You can also **Use anyway**, or go back and fix the sheet.
+- **YouTube songs** (no audio is stored) and songs saved without audio fall back to spreading the sheet's chords over the automatic chord changes (`naiveAlign` in `src/sheet/align.ts`). *For exact timing, use Rescan.*
+
+On realistic synthetic band recordings with the true chord sequence pasted as the sheet, the aligned chords are right ~98% of the time on clean mixes and ~95% on dense, detuned mixes (vs ~86% / ~71% for the automatic chords on the same audio); a sheet listing each section once is lined up as well as a fully written one (`npx vitest run src/sheet/hmmAlign` prints the numbers).
 
 ## Getting started
 
@@ -212,6 +218,7 @@ Nothing leaves your device. No accounts, no analytics, no server-side processing
 - Songs persist across visits. The app asks for persistent storage (`navigator.storage.persist()`); if the browser doesn't grant it, it may still clear storage when the disk is nearly full.
 - **iPhone / iPad Safari:** add Guitar Zero to your Home Screen (the app ships a web app manifest). Otherwise Safari may clear site data after 7 days without a visit.
 - Delete songs any time in **Settings → Storage**.
+- Songs re-analyse automatically when the chord engine improves (in the background, one at a time, paused while you play); your chord edits are kept. Songs without stored audio show *Re-pick file to upgrade chords*, YouTube songs offer **Rescan**, and **Settings → Storage → Re-analyse all songs** runs everything again. See [docs/screenshots/reanalyse.png](docs/screenshots/reanalyse.png).
 
 ## Known limitations
 

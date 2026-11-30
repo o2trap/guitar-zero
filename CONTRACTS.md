@@ -58,3 +58,14 @@ All chart times are SONG time derived from `player.getCurrentTime()`, never wall
 | `src/sheet/parseSheet.ts` | Pure. `parseSheet(text, { capo?, transpose? }): ParsedSheet` — `{ sections: { name, chords: { written, sounding, label, beats? }[], repeat, ref? }[], sequence, capo, detectedCapo, transpose, title?, warnings }` |
 | `src/sheet/align.ts` | `interface SheetAligner { align(sheet, chart): Promise<ChordEvent[]> }`; `naiveAlign` (TEMPORARY, beat-grid DP that prefers automatic chord changes); `defaultAligner` (what the UI uses — swap here) |
 | `src/screens/editor/editorModel.ts` | Pure. `editorReducer` / `initEditor` (select, setChord, split, mergeNext, delete, moveBoundary, nudgeBoundary, insertN, replace, undo, redo) + each op as a function |
+
+## Automatic re-analysis (chord-engine upgrades)
+
+Songs whose `chart.version < ANALYSIS_VERSION` are upgraded through `applyReanalysis` (edited charts keep their chords). Bookkeeping lives in the settings store under the `reanalysis` key — `SongRecord` is unchanged.
+
+| Module | Exports |
+|---|---|
+| `src/storage/reanalysis.ts` | Pure. `upgradeKind(rec, version)` → `'file' \| 'chart-only' \| 'youtube' \| null`; failure back-off (`recordFailure`, `retryState`, `MAX_ATTEMPTS`, `BACKOFF_MS`); `classifyOutcome` (`'replaced' \| 'same' \| 'auto-only'`); `isOldChartBest(best, entry)`; `estimateSeconds` |
+| `src/storage/db.ts` | `commitReanalysis(id, freshChart, { now? })` (re-reads the song in the transaction, applies `applyReanalysis`, updates bookkeeping); `loadReanalysisMeta()`, `updateReanalysisEntry(id, fn)`, `mapReanalysisMeta(fn)` |
+| `src/storage/reanalysisQueue.ts` | `class ReanalysisQueue(deps)` — one job at a time; `refresh()`, `prioritize(id)`, `setPaused(reason, on)`, `runNow(id, { audio?, force? })`, `reanalyseAll()`, `plan()`, `shouldOfferUpgrade(rec)`, `skipOffer(id)`, `dismissReview(id)`, `subscribe`/`getSnapshot` (useSyncExternalStore), `onEvent` |
+| `src/storage/reanalysisService.ts` | `reanalysisQueue()` — the app's singleton, wired to IndexedDB + `decodeFile` + `analyzeAudio` |

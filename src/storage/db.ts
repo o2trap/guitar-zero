@@ -4,9 +4,10 @@
  * the app can replay without re-upload or re-analysis.
  */
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
-import { DEFAULT_SETTINGS, DIFFICULTIES, type BestScore, type Difficulty, type Settings, type SongRecord } from '../types';
-import { migrateSettingsDifficulty, migrateSong } from './migrate';
+import { DEFAULT_SETTINGS, DIFFICULTIES, type BestScore, type Chart, type Difficulty, type Settings, type SongRecord } from '../types';
+import { applyReanalysis, migrateSettingsDifficulty, migrateSong } from './migrate';
 import { requestPersistence } from './persist';
+import { classifyOutcome, entryAfterSuccess, sanitizeMeta, type ReanalysisEntry, type ReanalysisMeta, type ReanalysisOutcome } from './reanalysis';
 
 const DB_NAME = 'guitar-zero';
 /** v2: charts carry per-level data (`chart.levels`); old records are upgraded lazily on read. */
@@ -14,6 +15,8 @@ const DB_VERSION = 2;
 const SETTINGS_KEY = 'settings';
 /** Player progress lives next to the settings (same store, own key): no schema bump needed. */
 const PROGRESS_KEY = 'progress';
+/** Re-analysis bookkeeping (failures / back-off, "(old chart)" marks, pending reviews), keyed by song id. */
+const REANALYSIS_KEY = 'reanalysis';
 
 /** Player progress (stage 3: tutorial; stage 5 grows achievements/unlocks). */
 export interface Progress {
@@ -28,7 +31,7 @@ export const ACHIEVEMENT_LABELS: Record<string, string> = { 'tutorial-complete':
 
 interface GZSchema extends DBSchema {
   songs: { key: string; value: SongRecord; indexes: { createdAt: number } };
-  settings: { key: string; value: Settings | Progress };
+  settings: { key: string; value: Settings | Progress | ReanalysisMeta };
 }
 
 let dbPromise: Promise<IDBPDatabase<GZSchema>> | null = null;
@@ -149,11 +152,89 @@ export async function putSong(rec: SongRecord): Promise<PutSongResult> {
 }
 
 export async function deleteSong(id: string): Promise<void> {
-  await (await db()).delete('songs', id);
+  const tx = (await db()).transaction(['songs', 'settings'], 'readwrite');
+  const settings = tx.objectStore('settings');
+  const meta = sanitizeMeta(await settings.get(REANALYSIS_KEY));
+  const ops: Promise<unknown>[] = [tx.objectStore('songs').delete(id)];
+  if (meta[id]) {
+    delete meta[id];
+    ops.push(settings.put(meta, REANALYSIS_KEY));
+  }
+  await Promise.all([...ops, tx.done]);
 }
 
 export async function deleteAllSongs(): Promise<void> {
-  await (await db()).clear('songs');
+  const tx = (await db()).transaction(['songs', 'settings'], 'readwrite');
+  await Promise.all([tx.objectStore('songs').clear(), tx.objectStore('settings').delete(REANALYSIS_KEY), tx.done]);
+}
+
+// ---- re-analysis (chord engine upgrades) ----
+
+export async function loadReanalysisMeta(): Promise<ReanalysisMeta> {
+  try {
+    return sanitizeMeta(await (await db()).get('settings', REANALYSIS_KEY));
+  } catch {
+    return {};
+  }
+}
+
+/** Read-modify-write one song's entry (`fn` returning undefined removes it). Resolves with the whole new meta. */
+export async function updateReanalysisEntry(id: string, fn: (prev: ReanalysisEntry | undefined) => ReanalysisEntry | undefined): Promise<ReanalysisMeta> {
+  const tx = (await db()).transaction('settings', 'readwrite');
+  const meta = sanitizeMeta(await tx.store.get(REANALYSIS_KEY));
+  const next = fn(meta[id]);
+  if (next) meta[id] = next;
+  else delete meta[id];
+  await Promise.all([tx.store.put(meta, REANALYSIS_KEY), tx.done]);
+  return meta;
+}
+
+/** Rewrite every entry at once (e.g. "Re-analyse all songs" clears the failure counters). */
+export async function mapReanalysisMeta(fn: (id: string, prev: ReanalysisEntry) => ReanalysisEntry | undefined): Promise<ReanalysisMeta> {
+  const tx = (await db()).transaction('settings', 'readwrite');
+  const meta = sanitizeMeta(await tx.store.get(REANALYSIS_KEY));
+  const out: ReanalysisMeta = {};
+  for (const [id, e] of Object.entries(meta)) {
+    const n = fn(id, e);
+    if (n) out[id] = n;
+  }
+  await Promise.all([tx.store.put(out, REANALYSIS_KEY), tx.done]);
+  return out;
+}
+
+export interface CommitReanalysisResult {
+  record: SongRecord;
+  outcome: ReanalysisOutcome;
+  meta: ReanalysisMeta;
+}
+
+/**
+ * Store a fresh automatic analysis for a song, through `applyReanalysis` (a user-edited chart keeps
+ * its chords, beat grid and levels; only `autoChords` + `version` change). The song is re-read
+ * inside the transaction, so edits saved while the analysis ran are respected. Best scores are
+ * kept; the bookkeeping notes when the playable chart was replaced ("(old chart)" in the UI) or
+ * that an edited chart has new automatic chords to review. Resolves null if the song was deleted
+ * meanwhile. Throws (leaving the stored song untouched) if the write fails.
+ */
+export async function commitReanalysis(id: string, fresh: Chart, opts: { now?: number } = {}): Promise<CommitReanalysisResult | null> {
+  const now = opts.now ?? Date.now();
+  const tx = (await db()).transaction(['songs', 'settings'], 'readwrite');
+  const songs = tx.objectStore('songs');
+  const settings = tx.objectStore('settings');
+  const stored = await songs.get(id);
+  if (!stored) {
+    await tx.done;
+    return null;
+  }
+  const rec = migrateSong(stored) ?? stored;
+  const merged = applyReanalysis(rec, fresh);
+  const outcome = classifyOutcome(rec.chart, merged.chart);
+  const meta = sanitizeMeta(await settings.get(REANALYSIS_KEY));
+  const entry = entryAfterSuccess(meta[id], rec.chart, merged.chart, outcome, now);
+  if (entry) meta[id] = entry;
+  else delete meta[id];
+  await Promise.all([songs.put(merged), settings.put(meta, REANALYSIS_KEY), tx.done]);
+  return { record: merged, outcome, meta };
 }
 
 /** Record a score; resolves true if it beat (or set) the stored best. */

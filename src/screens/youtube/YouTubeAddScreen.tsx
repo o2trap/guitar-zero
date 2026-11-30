@@ -7,15 +7,15 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { sfx } from '../../audio/sfx';
-import { getSong, putSong } from '../../storage/db';
-import type { SongRecord } from '../../types';
+import { getSong } from '../../storage/db';
 import { ScreenShell } from '../../ui/ScreenShell';
 import { PreviewStep } from './PreviewStep';
+import { saveYouTubeScan } from './saveScan';
 import { ScanStep, type ScanView } from './ScanStep';
 import { ShareGuide, type GuideError } from './ShareGuide';
 import { UrlStep } from './UrlStep';
 import { yt, type Capture, type Player, type ScanProgress } from './ytBridge';
-import { captureErrorCode, friendlyYouTubeError, splitVideoTitle, thumbnailUrl, youTubeSongId } from './ytMeta';
+import { captureErrorCode, friendlyYouTubeError, youTubeSongId } from './ytMeta';
 
 type Step = 'url' | 'preview' | 'guide' | 'scan';
 
@@ -56,9 +56,23 @@ function callIfFn(f: unknown): void {
   if (typeof f === 'function') (f as () => void)();
 }
 
-export function YouTubeAddScreen({ onDone, onCancel }: { onDone: (songId: string, notice?: string) => void; onCancel: () => void }) {
-  const [step, setStep] = useState<Step>('url');
-  const [videoId, setVideoId] = useState<string | null>(null);
+/**
+ * `rescanVideoId`: scan a video that's already in the library again (e.g. after a chord-engine
+ * upgrade). Starts at the preview (no link to paste) and merges the result into the stored song
+ * (`saveYouTubeScan`): the player's chord edits, title and best scores are kept.
+ */
+export function YouTubeAddScreen({
+  onDone,
+  onCancel,
+  rescanVideoId,
+}: {
+  onDone: (songId: string, notice?: string) => void;
+  onCancel: () => void;
+  rescanVideoId?: string;
+}) {
+  const rescan = !!rescanVideoId;
+  const [step, setStep] = useState<Step>(rescan ? 'preview' : 'url');
+  const [videoId, setVideoId] = useState<string | null>(rescanVideoId ?? null);
   const [player, setPlayer] = useState<Player | null>(null);
   const [playerError, setPlayerError] = useState<string | null>(null);
   const [title, setTitle] = useState('');
@@ -237,25 +251,16 @@ export function YouTubeAddScreen({ onDone, onCancel }: { onDone: (songId: string
           restorePlayer();
           setView((v) => ({ ...v, phase: 'done', coverage: 1 }));
           const raw = title || player.getVideoTitle?.() || 'YouTube video';
-          const meta = splitVideoTitle(raw);
-          const rec: SongRecord = {
-            id: youTubeSongId(videoId),
-            source: 'youtube',
-            title: meta.title,
-            ...(meta.artist ? { artist: meta.artist } : {}),
-            art: thumbnailUrl(videoId),
-            chart,
-            createdAt: Date.now(),
-            best: {},
-          };
+          let songId: string;
           try {
-            await putSong(rec);
+            // A video already in the library (rescan) is merged: chord edits, title and scores kept.
+            songId = (await saveYouTubeScan(videoId, chart, raw)).songId;
           } catch (err) {
             setScanError(`The chart couldn't be saved on this device (${message(err, 'storage error')}).`);
             return;
           }
           sfx.play('go');
-          window.setTimeout(() => doneRef.current(rec.id), 400);
+          window.setTimeout(() => doneRef.current(songId), 400);
         },
         (err: unknown) => {
           if (tokenRef.current !== token || entry.stoppedByUser || abort.signal.aborted) return;
@@ -318,14 +323,15 @@ export function YouTubeAddScreen({ onDone, onCancel }: { onDone: (songId: string
   };
 
   // ---- render ----
-  const back = step === 'url' ? onCancel : step === 'preview' ? changeVideo : step === 'guide' ? () => setStep('preview') : cancelScan;
+  // A rescan has no link step: backing out of the preview leaves.
+  const back = step === 'url' || (rescan && step === 'preview') ? onCancel : step === 'preview' ? changeVideo : step === 'guide' ? () => setStep('preview') : cancelScan;
   let side: JSX.Element | null = null;
   switch (step) {
     case 'preview':
       side = <PreviewStep title={title} duration={duration} error={playerError} onQuickScan={() => {
             setGuideError(null);
             setStep('guide');
-          }} onChangeVideo={changeVideo} />;
+          }} onChangeVideo={rescan ? onCancel : changeVideo} rescan={rescan} />;
       break;
     case 'guide':
       side = <ShareGuide error={guideError} busy={picking} hearsScan={hearsScan} onOpenPicker={openPicker} onBack={() => setStep('preview')} />;
@@ -336,7 +342,7 @@ export function YouTubeAddScreen({ onDone, onCancel }: { onDone: (songId: string
   }
 
   return (
-    <ScreenShell title={TITLES[step]} onBack={back} hint={HINTS[step]} className="gz-yt">
+    <ScreenShell title={rescan && step === 'preview' ? 'Rescan this video?' : TITLES[step]} onBack={back} hint={HINTS[step]} className="gz-yt">
       {step === 'url' ? (
         <UrlStep onSubmit={submitUrl} onBack={onCancel} />
       ) : (

@@ -6,6 +6,7 @@ import { ChordEditor, type EditorStart } from './screens/editor/ChordEditor';
 import { SheetPasteScreen } from './screens/editor/SheetPasteScreen';
 import { MainMenu } from './screens/MainMenu';
 import { PlayScreen, type PlayResult } from './screens/play/PlayScreen';
+import { RelinkPrompt } from './screens/play/RelinkPrompt';
 import { ResultsScreen } from './screens/ResultsScreen';
 import { SettingsScreen } from './screens/SettingsScreen';
 import { SongSelect } from './screens/SongSelect';
@@ -13,8 +14,11 @@ import { TitleScreen } from './screens/TitleScreen';
 import { demoSongRecord } from './screens/tutorial/demoSong';
 import type { StepId } from './screens/tutorial/steps';
 import { TutorialScreen } from './screens/tutorial/TutorialScreen';
+import { UpgradeChordsScreen } from './screens/UpgradeChordsScreen';
+import { videoIdOfSong, youTubeSongId } from './screens/youtube/ytMeta';
 import { YouTubeAddScreen } from './screens/youtube/YouTubeAddScreen';
 import { ACHIEVEMENT_LABELS, completeTutorial, DEFAULT_PROGRESS, getSong, loadProgress, loadSettings, saveBest, saveSettings, type Progress } from './storage/db';
+import { reanalysisQueue } from './storage/reanalysisService';
 import { DEFAULT_SETTINGS, type Difficulty, type InputMode, type ScoreSummary, type Settings, type SongRecord } from './types';
 import { BeatBackground } from './ui/BeatBackground';
 import { startIdleBeat } from './ui/beat';
@@ -26,9 +30,17 @@ export type Screen =
   | { id: 'menu' }
   | { id: 'settings' }
   | { id: 'about' }
-  | { id: 'songSelect'; focusSongId?: string; notice?: string }
+  | { id: 'songSelect'; focusSongId?: string; notice?: string; toast?: string }
   | { id: 'analyze'; file: File }
-  | { id: 'youtube' }
+  /** `rescan`: scan this stored YouTube song's video again (skips the link step; result merged, edits kept). */
+  | { id: 'youtube'; rescan?: { videoId: string } }
+  /**
+   * One-time "Upgrading chords…" for an outdated song. `difficulty` set = the player pressed Play
+   * (skip = play the old chords); otherwise it came from a re-picked file (`audio`) and returns to the songs.
+   */
+  | { id: 'upgrade'; song: SongRecord; difficulty?: Difficulty; audio?: Blob }
+  /** Chart-only song: re-pick its file (hash-checked) so it can be re-analysed. */
+  | { id: 'relink'; song: SongRecord }
   /** Chord editor. `returnTo` set = opened from the pause menu: the run restarts afterwards. */
   | { id: 'editor'; song: SongRecord; startTime?: number; start?: EditorStart; returnTo?: { difficulty: Difficulty } }
   | { id: 'sheet'; song: SongRecord }
@@ -47,6 +59,13 @@ export type Screen =
     };
 
 const MENU_BPM = 100;
+
+/**
+ * Screens where the background chord re-analysis is paused: playing (keep 60 fps and audio
+ * timing clean), adding a song (the analyser is busy), the tutorial (latency calibration) and the
+ * editors (they hold a copy of the song record that a background save would race with).
+ */
+const QUEUE_PAUSED_ON: ReadonlySet<Screen['id']> = new Set(['play', 'analyze', 'youtube', 'tutorial', 'editor', 'sheet']);
 
 export function App() {
   const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS);
@@ -76,6 +95,13 @@ export function App() {
     root.toggleAttribute('data-color-blind', settings.colorBlind);
   }, [reduced, settings.colorBlind]);
 
+  // Background chord upgrades (ANALYSIS_VERSION bumps): start once, pause on busy screens.
+  useEffect(() => {
+    void reanalysisQueue().refresh();
+  }, []);
+  const queuePaused = QUEUE_PAUSED_ON.has(screen.id);
+  useEffect(() => reanalysisQueue().setPaused('screen', queuePaused), [queuePaused]);
+
   // Menus get a synthetic beat; the play screen drives --beat from the song.
   const inPlay = screen.id === 'play';
   useEffect(() => (inPlay ? undefined : startIdleBeat(MENU_BPM, reduced)), [inPlay, reduced]);
@@ -85,16 +111,25 @@ export function App() {
 
   const go = useCallback((s: Screen) => setScreen(s), []);
   const toMenu = useCallback(() => go({ id: 'menu' }), [go]);
-  const toSongs = useCallback((focusSongId?: string, notice?: string) => go({ id: 'songSelect', focusSongId, notice }), [go]);
+  const toSongs = useCallback((focusSongId?: string, notice?: string, toast?: string) => go({ id: 'songSelect', focusSongId, notice, toast }), [go]);
 
-  /** Start (or restart) a run, re-reading the record so best scores/audio are current. */
+  const startRun = useCallback((song: SongRecord, difficulty: Difficulty) => go({ id: 'play', song, difficulty, run: Date.now() }), [go]);
+
+  /**
+   * Start (or restart) a run, re-reading the record so best scores/audio are current. An outdated
+   * song with stored audio first gets the one-time chord upgrade (skippable).
+   */
   const play = useCallback(
     (song: SongRecord, difficulty: Difficulty) => {
       void getSong(song.id)
         .catch(() => undefined)
-        .then((fresh) => go({ id: 'play', song: fresh ?? song, difficulty, run: Date.now() }));
+        .then((fresh) => {
+          const rec = fresh ?? song;
+          if (reanalysisQueue().shouldOfferUpgrade(rec)) go({ id: 'upgrade', song: rec, difficulty });
+          else startRun(rec, difficulty);
+        });
     },
-    [go],
+    [go, startRun],
   );
 
   const markTutorialDone = useCallback(async (): Promise<boolean> => {
@@ -193,10 +228,46 @@ export function App() {
           onAddYouTube={() => go({ id: 'youtube' })}
           onEditChords={(song) => go({ id: 'editor', song })}
           onPasteSheet={(song) => go({ id: 'sheet', song })}
+          onRepick={(song) => go({ id: 'relink', song })}
+          onRescan={(song) => {
+            const videoId = videoIdOfSong(song);
+            if (videoId) go({ id: 'youtube', rescan: { videoId } });
+          }}
+          toast={screen.toast}
           onBack={toMenu}
         />
       );
       break;
+    case 'upgrade': {
+      const { song, difficulty, audio } = screen;
+      content = difficulty ? (
+        <UpgradeChordsScreen
+          song={song}
+          skipLabel="Play old chords"
+          onUpgraded={(rec) => startRun(rec, difficulty)}
+          onSkip={() => {
+            reanalysisQueue().skipOffer(song.id);
+            startRun(song, difficulty);
+          }}
+          onBack={() => toSongs(song.id)}
+        />
+      ) : (
+        <UpgradeChordsScreen
+          song={song}
+          audio={audio}
+          skipLabel="Keep browsing"
+          onUpgraded={(_rec, changed) => toSongs(song.id, undefined, changed ? `Chords upgraded: “${song.title}”.` : undefined)}
+          onSkip={() => toSongs(song.id)}
+          onBack={() => toSongs(song.id)}
+        />
+      );
+      break;
+    }
+    case 'relink': {
+      const { song } = screen;
+      content = <RelinkPrompt song={song} onLinked={(audio) => go({ id: 'upgrade', song, audio })} onCancel={() => toSongs(song.id)} />;
+      break;
+    }
     case 'editor': {
       const { song, returnTo } = screen;
       content = (
@@ -228,7 +299,14 @@ export function App() {
       content = <AnalyzeScreen file={screen.file} onDone={(r) => toSongs(r.songId, r.notice)} onCancel={() => toSongs()} />;
       break;
     case 'youtube':
-      content = <YouTubeAddScreen onDone={(songId, notice) => toSongs(songId, notice)} onCancel={() => toSongs()} />;
+      content = (
+        <YouTubeAddScreen
+          key={screen.rescan?.videoId ?? 'add'}
+          rescanVideoId={screen.rescan?.videoId}
+          onDone={(songId, notice) => toSongs(songId, notice)}
+          onCancel={() => toSongs(screen.rescan ? youTubeSongId(screen.rescan.videoId) : undefined)}
+        />
+      );
       break;
     case 'play': {
       const { song, difficulty } = screen;

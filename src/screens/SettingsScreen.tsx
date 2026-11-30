@@ -1,7 +1,10 @@
-import { Fragment, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { sfx } from '../audio/sfx';
 import { deleteAllSongs } from '../storage/db';
 import { requestPersistence } from '../storage/persist';
+import { formatEstimate } from '../storage/reanalysis';
+import type { ReanalysePlan } from '../storage/reanalysisQueue';
+import { reanalysisQueue } from '../storage/reanalysisService';
 import { DIFFICULTIES, DIFFICULTY_LABELS, type Settings } from '../types';
 import { AdjustRow, RowRange } from '../ui/AdjustRow';
 import { Dialog } from '../ui/Dialog';
@@ -36,7 +39,20 @@ type Row =
   | { kind: 'difficulty'; label: string }
   | { kind: 'inputMode'; label: string }
   | { kind: 'device'; label: string }
-  | { kind: 'action'; id: 'persist' | 'deleteAll' | 'install' | 'back' | 'testMic' | 'calibrate'; label: string; sub?: string; danger?: boolean };
+  | { kind: 'action'; id: 'persist' | 'deleteAll' | 'reanalyse' | 'install' | 'back' | 'testMic' | 'calibrate'; label: string; sub?: string; danger?: boolean };
+
+function songs(n: number): string {
+  return `${n} song${n === 1 ? '' : 's'}`;
+}
+
+/** "3 songs · about 2 min" (+ the ones that need the player). */
+function reanalyseSub(plan: ReanalysePlan | null, queued: number | null): string {
+  if (queued !== null) return `Queued ${songs(queued)} — they upgrade in the background while you browse`;
+  if (!plan) return 'Counting songs…';
+  if (plan.count === 0) return 'No songs with stored audio';
+  const needUser = plan.chartOnly + plan.youtube;
+  return `${songs(plan.count)} · ${formatEstimate(plan.seconds)} · your chord edits are kept${needUser ? ` · ${songs(needUser)} need you (see their cards)` : ''}`;
+}
 
 /** Device list for the picker: "Default" first, then the real inputs (the browser's own aliases dropped). */
 function deviceChoices(devices: MediaDeviceInfo[]): { id: string | undefined; label: string }[] {
@@ -49,6 +65,15 @@ export function SettingsScreen({ onBack, onCalibrate }: { onBack: () => void; on
   const [storage, refreshStorage] = useStorageInfo();
   const install = useInstallPrompt();
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [confirmReanalyse, setConfirmReanalyse] = useState(false);
+  const [plan, setPlan] = useState<ReanalysePlan | null>(null);
+  const [queued, setQueued] = useState<number | null>(null);
+  const refreshPlan = useCallback(() => {
+    reanalysisQueue()
+      .plan()
+      .then(setPlan, () => setPlan({ count: 0, seconds: 0, chartOnly: 0, youtube: 0 }));
+  }, []);
+  useEffect(refreshPlan, [refreshPlan]);
   const micMode = settings.inputMode === 'mic';
   const preview = useMic(settings.micDeviceId);
   const granted = useMicPermissionGranted();
@@ -81,12 +106,13 @@ export function SettingsScreen({ onBack, onCalibrate }: { onBack: () => void; on
       r.push({ kind: 'range', key: 'micSensitivity', label: 'Mic sensitivity', min: 0, max: 1, step: 0.05, fmt: (v) => `${Math.round(v * 100)}%`, meter: true });
     }
     if (onCalibrate) r.push({ kind: 'action', id: 'calibrate', label: 'Re-run calibration', sub: calibratedSub });
+    r.push({ kind: 'action', id: 'reanalyse', label: 'Re-analyse all songs', sub: reanalyseSub(plan, queued) });
     if (!storage.persisted) r.push({ kind: 'action', id: 'persist', label: 'Ask browser to keep my songs' });
     r.push({ kind: 'action', id: 'deleteAll', label: 'Delete all songs', danger: true });
     if (install.visible) r.push({ kind: 'action', id: 'install', label: 'Install app' });
     r.push({ kind: 'action', id: 'back', label: 'Back' });
     return r;
-  }, [storage.persisted, install.visible, micMode, preview.mic, preview.error, onCalibrate, calibratedSub]);
+  }, [storage.persisted, install.visible, micMode, preview.mic, preview.error, onCalibrate, calibratedSub, plan, queued]);
 
   const adjust = (row: Row, delta: -1 | 1) => {
     if (row.kind === 'toggle') {
@@ -119,20 +145,22 @@ export function SettingsScreen({ onBack, onCalibrate }: { onBack: () => void; on
       else if (row.id === 'testMic') preview.start();
       else if (row.id === 'calibrate') onCalibrate?.();
       else if (row.id === 'deleteAll') setConfirmDelete(true);
+      else if (row.id === 'reanalyse') setConfirmReanalyse(true);
       else if (row.id === 'install') install.install();
       else if (row.id === 'persist') void requestPersistence().then(refreshStorage);
     }
   };
 
-  const firstStorage = rows.findIndex((r) => r.kind === 'action' && (r.id === 'persist' || r.id === 'deleteAll'));
+  const firstStorage = rows.findIndex((r) => r.kind === 'action' && (r.id === 'reanalyse' || r.id === 'persist' || r.id === 'deleteAll'));
   const firstInput = rows.findIndex((r) => r.kind === 'inputMode');
   const micHelp = preview.error ? micErrorHelp(preview.error) : null;
 
   const nav = useMenuNav({
     count: rows.length,
-    enabled: !confirmDelete && !install.helpOpen,
+    enabled: !confirmDelete && !confirmReanalyse && !install.helpOpen,
     isDisabled: (i) => {
       const r = rows[i];
+      if (r?.kind === 'action' && r.id === 'reanalyse') return !plan || plan.count === 0 || queued !== null;
       return r?.kind === 'action' && r.id === 'deleteAll' && storage.songs === 0;
     },
     onSelect: select,
@@ -196,12 +224,43 @@ export function SettingsScreen({ onBack, onCalibrate }: { onBack: () => void; on
               variant: 'danger',
               onSelect: () => {
                 setConfirmDelete(false);
-                void deleteAllSongs().then(refreshStorage);
+                void deleteAllSongs().then(() => {
+                  refreshStorage();
+                  refreshPlan();
+                });
               },
             },
           ]}
         >
           <p>This removes every song, chart and best score from this device. You'll need the original files to add them again.</p>
+        </Dialog>
+      )}
+      {confirmReanalyse && plan && (
+        <Dialog
+          title="Re-analyse all songs?"
+          onClose={() => setConfirmReanalyse(false)}
+          actions={[
+            { label: 'Cancel', variant: 'ghost', onSelect: () => setConfirmReanalyse(false) },
+            {
+              label: 'Re-analyse',
+              onSelect: () => {
+                setConfirmReanalyse(false);
+                void reanalysisQueue()
+                  .reanalyseAll()
+                  .then(setQueued, () => setQueued(0));
+              },
+            },
+          ]}
+        >
+          <p>
+            {songs(plan.count)} with audio on this device will be analysed again with the current chord engine, one at a time in the background ({formatEstimate(plan.seconds)}).
+            It pauses while you play.
+          </p>
+          <p className="gz-muted gz-small">
+            Chords you edited are kept — only the automatic chords behind “Reset to automatic” are refreshed. Best scores are kept.
+            {plan.chartOnly + plan.youtube > 0 &&
+              ` ${plan.chartOnly ? `${songs(plan.chartOnly)} without stored audio (re-pick the file)` : ''}${plan.chartOnly && plan.youtube ? ' and ' : ''}${plan.youtube ? `${songs(plan.youtube)} from YouTube (rescan)` : ''} can't be done automatically — their cards show how.`}
+          </p>
         </Dialog>
       )}
       {install.helpOpen && <InstallHelpDialog kind={install.kind} onClose={install.closeHelp} />}
