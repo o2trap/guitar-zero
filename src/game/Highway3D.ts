@@ -52,6 +52,7 @@ import {
 } from 'three';
 import type { ChordEvent, Judgement, LevelChart, StrumNote } from '../types';
 import { chordFamilyColor, chordQuality, hexToRgb } from './chordColors';
+import { HIGHWAY_PALETTES, paletteFor, type FloorStyle, type HighwayPalette, type HorizonStyle } from './highwayThemes';
 import type { ChangeJudgement } from './scoring';
 import {
   lowerBound,
@@ -68,42 +69,19 @@ import {
 export interface HighwayOptions {
   colorBlind: boolean;
   reducedMotion: boolean;
-  /** Theme key: 'neon' (default), 'sunset', 'ice'. Unknown keys fall back to 'neon'. */
+  /** Theme key from `HIGHWAY_THEMES` (see highwayThemes.ts). Unknown keys fall back to 'neon'. */
   theme: string;
   /** Seconds of song visible ahead of the hit line. Default 2.5. */
   lookahead?: number;
 }
 
-interface Theme {
-  bg: string;
-  track: string;
-  accent: string;
-  accent2: string;
-  grid: string;
-  overdrive: string;
-  overdrive2: string;
-  perfect: string;
-  good: string;
-  miss: string;
-}
+type Theme = HighwayPalette;
 
-const THEMES: Record<string, Theme> = {
-  neon: {
-    bg: '#04020b', track: '#120a2a', accent: '#21e6ff', accent2: '#8b5cff', grid: '#5b2dff',
-    overdrive: '#ff2bd6', overdrive2: '#ffc04d', perfect: '#eafcff', good: '#b9a2ff', miss: '#ff3355',
-  },
-  sunset: {
-    bg: '#0a0310', track: '#220a22', accent: '#ff7a59', accent2: '#ff3d8b', grid: '#c2186b',
-    overdrive: '#33f5ff', overdrive2: '#fff27a', perfect: '#fff4e0', good: '#ffb0c8', miss: '#ff3b3b',
-  },
-  ice: {
-    bg: '#02060a', track: '#0a1622', accent: '#9ef0ff', accent2: '#4d7cff', grid: '#2a5fa8',
-    overdrive: '#c6ff4d', overdrive2: '#ffffff', perfect: '#ffffff', good: '#a9c8ff', miss: '#ff4466',
-  },
-};
+const FLOOR_MODE: Record<FloorStyle, number> = { grid: 0, lines: 1, dots: 2, waves: 3 };
+const HORIZON_MODE: Record<HorizonStyle, number> = { rings: 0, sun: 1, aurora: 2, line: 3 };
 
 /** Theme keys accepted by `HighwayOptions.theme`. */
-export const HIGHWAY_THEMES: readonly string[] = Object.keys(THEMES);
+export const HIGHWAY_THEMES: readonly string[] = Object.keys(HIGHWAY_PALETTES);
 
 /** True if a WebGL2 context can be created (Three r170 requires WebGL2). */
 export function isWebGLAvailable(): boolean {
@@ -284,7 +262,7 @@ export class Highway3D {
   constructor(canvas: HTMLCanvasElement, opts: HighwayOptions) {
     this.canvas = canvas;
     this.opts = { ...opts };
-    this.theme = THEMES[opts.theme] ?? THEMES.neon;
+    this.theme = paletteFor(opts.theme);
     this.layout = makeLayout({ lookahead: opts.lookahead });
 
     let ok = false;
@@ -435,11 +413,15 @@ export class Highway3D {
     const fu = this.floorMat.uniforms;
     fu.uScroll.value = scroll % GRID_CELL;
     fu.uPulse.value = pulse;
+    fu.uBoost.value = this.od * (rm ? 0.6 : 0.6 + 0.8 * pulse);
     (fu.uColor.value as Color).copy(this.cGrid).lerp(this.cOver, this.od * 0.7);
     const hu = this.horizonMat.uniforms;
     hu.uPulse.value = pulse;
     hu.uPhase.value = phase;
     hu.uRings.value = rm ? 0 : 1;
+    // Aurora curtains drift slowly; frozen with reduced motion.
+    if (!rm) hu.uTime.value = wall / 1000;
+    hu.uOverdrive.value = this.od;
     (hu.uColor.value as Color).copy(this.curAccent2);
     (hu.uColor2.value as Color).copy(this.curAccent);
     this.updatePylons(scroll, pulse, rm);
@@ -454,13 +436,13 @@ export class Highway3D {
     (tu.uAccent.value as Color).copy(this.curAccent);
     (tu.uAccent2.value as Color).copy(this.curAccent2);
     const wu = this.wallMat.uniforms;
-    wu.uIntensity.value = 0.12 + this.edge * 0.6 + pulse * 0.1 + this.comboGlow * 0.08;
+    wu.uIntensity.value = 0.12 + this.edge * 0.6 + pulse * 0.1 + this.comboGlow * 0.08 + this.od * (0.45 + 0.5 * pulse);
     (wu.uColor.value as Color).copy(this.curAccent);
 
     // --- hit line ---
     this.hitBarMat.color.copy(this.curAccent).lerp(this.flashColor, this.flashLevel);
     this.hitGlowMat.color.copy(this.curAccent).lerp(this.flashColor, this.flashLevel);
-    this.hitGlowMat.opacity = 0.18 + 0.1 * pulse + 0.8 * this.flashLevel;
+    this.hitGlowMat.opacity = 0.18 + 0.1 * pulse + 0.8 * this.flashLevel + 0.22 * this.od;
 
     // --- speed lines ---
     const showLines = !rm && this.od > 0.02;
@@ -515,7 +497,11 @@ export class Highway3D {
     this.comboGlow = Math.min(1, Math.max(0, combo) / 50);
   }
 
-  /** Overdrive / Zero Mode visuals: colour shift + speed lines (lines skipped with reducedMotion). */
+  /**
+   * Overdrive / Zero Mode visuals: colour shift to the theme's overdrive colours, beat-pulsing
+   * track edges and walls, brighter grid/horizon and speed lines. With reducedMotion the colour
+   * shift is quick and the edges glow steadily (no pulse, no speed lines).
+   */
   setOverdrive(on: boolean): void {
     if (!this.alive()) return;
     this.overdriveOn = on;
@@ -534,11 +520,13 @@ export class Highway3D {
     this.opts = { ...prev, ...partial };
     if (partial.lookahead !== undefined) this.layout = makeLayout({ lookahead: partial.lookahead });
     if (partial.theme !== undefined && partial.theme !== prev.theme) {
-      this.theme = THEMES[this.opts.theme] ?? THEMES.neon;
+      this.theme = paletteFor(this.opts.theme);
       this.applyThemeColors();
       this.scene.background = new Color(this.theme.bg);
       (this.scene.fog as Fog).color.set(this.theme.bg);
       (this.trackMat.uniforms.uBase.value as Color).set(this.theme.track);
+      this.floorMat.uniforms.uMode.value = FLOOR_MODE[this.theme.floor] ?? 0;
+      this.horizonMat.uniforms.uMode.value = HORIZON_MODE[this.theme.horizon] ?? 0;
     }
     if (partial.colorBlind !== undefined && partial.colorBlind !== prev.colorBlind) {
       // Rebuild looks; slots pick up the new materials on the next update.
@@ -675,6 +663,8 @@ export class Highway3D {
           uColor: { value: this.cGrid.clone() },
           uCell: { value: GRID_CELL },
           uFar: { value: L * 1.5 },
+          uMode: { value: FLOOR_MODE[this.theme.floor] ?? 0 },
+          uBoost: { value: 0 },
         },
         vertexShader: VS_WORLD,
         fragmentShader: FS_FLOOR,
@@ -697,6 +687,9 @@ export class Highway3D {
           uRings: { value: 1 },
           uColor: { value: this.cAccent2.clone() },
           uColor2: { value: this.cAccent.clone() },
+          uMode: { value: HORIZON_MODE[this.theme.horizon] ?? 0 },
+          uTime: { value: 0 },
+          uOverdrive: { value: 0 },
         },
         vertexShader: VS_UV,
         fragmentShader: FS_HORIZON,
@@ -1395,14 +1388,31 @@ uniform float uPulse;
 uniform vec3 uColor;
 uniform float uCell;
 uniform float uFar;
+uniform float uMode;   // 0 grid, 1 scan lines, 2 dots, 3 waves
+uniform float uBoost;  // Zero Mode brightness
 varying vec3 vWorld;
+float gridLine(float v) {
+  float g = abs(fract(v - 0.5) - 0.5) / fwidth(v);
+  return 1.0 - min(g, 1.0);
+}
 void main() {
   vec2 p = vec2(vWorld.x, vWorld.z - uScroll) / uCell;
-  vec2 g = abs(fract(p - 0.5) - 0.5) / fwidth(p);
-  float line = 1.0 - min(min(g.x, g.y), 1.0);
+  float line;
+  if (uMode < 0.5) {
+    line = max(gridLine(p.x), gridLine(p.y));
+  } else if (uMode < 1.5) {
+    line = max(gridLine(p.y), 0.45 * gridLine(p.x * 0.25));
+  } else if (uMode < 2.5) {
+    vec2 f = fract(p) - 0.5;
+    float w = length(fwidth(p));
+    line = 1.0 - smoothstep(0.07, 0.07 + w, length(f));
+  } else {
+    float y = p.y + 0.3 * sin(p.x * 0.8 + p.y * 0.35);
+    line = max(gridLine(y), 0.25 * gridLine(p.x * 0.5));
+  }
   float depth = -vWorld.z;
   float fade = (1.0 - smoothstep(uFar * 0.25, uFar, depth)) * (1.0 - smoothstep(25.0, 90.0, abs(vWorld.x)));
-  float glow = 0.22 + 0.6 * uPulse;
+  float glow = (0.22 + 0.6 * uPulse) * (1.0 + uBoost);
   vec3 col = uColor * line * glow * fade;
   gl_FragColor = vec4(col, line * fade);
   #include <colorspace_fragment>
@@ -1414,17 +1424,45 @@ uniform float uPhase;
 uniform float uRings;
 uniform vec3 uColor;
 uniform vec3 uColor2;
+uniform float uMode;      // 0 rings, 1 sun, 2 aurora, 3 vector line
+uniform float uTime;
+uniform float uOverdrive;
 varying vec2 vUv;
 void main() {
   // Plane is 400 x 120 centred on the horizon (vUv.y = 0.5 at y = 0).
   vec2 q = vec2((vUv.x - 0.5) * 400.0, (vUv.y - 0.5) * 120.0);
   float band = exp(-abs(q.y) * 0.35) * (0.16 + 0.12 * uPulse);
   float core = exp(-length(q * vec2(0.05, 0.3))) * (0.35 + 0.45 * uPulse);
-  float r = length(q * vec2(1.0, 2.2));
-  float ringR = uPhase * 120.0;
-  float ring = uRings * exp(-abs(r - ringR) * 0.5) * (1.0 - uPhase) * 0.18;
   float below = step(q.y, 0.0);
-  vec3 col = uColor * band + uColor2 * core + uColor2 * ring * (1.0 - below * 0.6);
+  vec3 col = uColor * band + uColor2 * core;
+  if (uMode < 0.5) {
+    float r = length(q * vec2(1.0, 2.2));
+    float ringR = uPhase * 120.0;
+    float ring = uRings * exp(-abs(r - ringR) * 0.5) * (1.0 - uPhase) * 0.18;
+    col += uColor2 * ring * (1.0 - below * 0.6);
+  } else if (uMode < 1.5) {
+    // Striped setting sun.
+    vec2 c = q - vec2(0.0, 2.0);
+    float r = length(c);
+    float disc = 1.0 - smoothstep(15.0, 15.8, r);
+    float yy = clamp((c.y + 15.0) / 30.0, 0.0, 1.0);
+    float cut = 1.0 - (1.0 - step(0.6, yy)) * step(fract(yy * 11.0), 0.42 * (1.0 - yy / 0.6));
+    vec3 sun = mix(uColor, uColor2, yy);
+    col += sun * disc * cut * (0.5 + 0.2 * uPulse) * (1.0 - below);
+    col += uColor * exp(-max(r - 15.0, 0.0) * 0.18) * 0.12;
+  } else if (uMode < 2.5) {
+    // Aurora curtains.
+    float x = q.x * 0.03;
+    float wave = sin(x * 3.0 + uTime * 0.25) * 0.5 + sin(x * 7.3 - uTime * 0.4) * 0.25;
+    float h = q.y - (13.0 + wave * 7.0);
+    float folds = 0.55 + 0.45 * sin(q.x * 0.3 + wave * 4.0 + uTime * 0.3);
+    float curtain = exp(-max(h, 0.0) * 0.08) * smoothstep(-6.0, 0.0, h) * (1.0 - below) * folds;
+    col += mix(uColor2, uColor, clamp(q.y / 30.0, 0.0, 1.0)) * curtain * (0.3 + 0.1 * uPulse);
+  } else {
+    // Vector: one sharp horizon line.
+    col = uColor * band * 0.5 + uColor2 * exp(-abs(q.y) * 2.5) * (0.55 + 0.3 * uPulse);
+  }
+  col *= 1.0 + 0.6 * uOverdrive;
   col *= 1.0 - smoothstep(120.0, 200.0, abs(q.x));
   gl_FragColor = vec4(col, 1.0);
   #include <colorspace_fragment>
@@ -1458,6 +1496,11 @@ void main() {
   float edge = smoothstep(0.80, 1.0, x);
   float rim = smoothstep(0.965, 0.99, x);
   col += uAccent * (edge * (0.12 + 0.8 * uEdge) + rim * (0.45 + 1.1 * uEdge));
+  // Zero Mode: edges pulse with the beat, plus two energy lanes.
+  float odPulse = uOverdrive * (0.55 + 0.9 * uPulse);
+  col += uAccent2 * (edge * 0.6 + rim * 1.4) * odPulse;
+  float lanes = 1.0 - smoothstep(0.0, 0.025, abs(x - 0.55));
+  col += uAccent * lanes * uOverdrive * 0.3 * (1.0 - d);
   // Glow pool around the hit line.
   col += uAccent * 0.22 * exp(-abs(vWorld.z) * 1.1);
   // Miss: dim red pulse.
