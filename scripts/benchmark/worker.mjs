@@ -30,6 +30,7 @@ try {
   const analyzer = await server.ssrLoadModule('/src/analysis/essentiaAnalyzer.ts');
   const metrics = await server.ssrLoadModule('/src/analysis/evalMetrics.ts');
   const wav = await server.ssrLoadModule('/src/analysis/wav.ts');
+  const features = await server.ssrLoadModule('/scripts/benchmark/features.ts');
   const require = createRequire(import.meta.url);
   const pkg = require('essentia.js');
   const essentia = new pkg.Essentia(pkg.EssentiaWASM);
@@ -55,7 +56,9 @@ try {
     const duration = dec.samples.length / dec.sampleRate;
     if (duration < 1) throw new Error(`decoded audio is only ${duration.toFixed(2)} s long`);
     const t1 = performance.now();
-    const raw = analyzer.analyzeRaw(essentia, wasm, dec.samples, dec.sampleRate);
+    // includeScores/includeFeatures only add outputs; the decoded chords are identical.
+    const dump = !!task.dumpFeatures;
+    const raw = analyzer.analyzeRaw(essentia, wasm, dec.samples, dec.sampleRate, undefined, dump ? { includeScores: true, includeFeatures: true } : {});
     const analysisMs = performance.now() - t1;
     const est = metrics.eventsToSegments(raw.chords);
     const wcsr = metrics.wcsr(task.references[task.primary], est);
@@ -73,6 +76,11 @@ try {
       nRef: task.references[task.primary].filter((s) => s.label !== 'N').length,
       estimate: est,
       tempo: raw.beat?.bpm,
+      features: dump
+        ? features.compactSong(
+            { id: task.id, meta: task.meta, duration, beat: raw.beat, scores: raw.scores, chords: raw.chords, references: task.references, wcsr },
+          )
+        : undefined,
     };
   }
 

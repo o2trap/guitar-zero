@@ -157,6 +157,36 @@ node scripts/eval-chords.mjs --verbose --configs new \
   bench-results/guitarset-labs/00_BN1-129-Eb_comp.ref-performed.lab
 ```
 
+### Feature dump (for offline tuning)
+
+With `BENCH_DUMP_FEATURES=1` (set in the workflow for both datasets) or `--dump-features`, every song's
+analyser internals are written to `bench-results/<dataset>-features.json.gz`, and the workflow's last
+step prints the file to the job log as base64, wrapped at 4000 characters, between
+`=====GZ-FEATURES-BEGIN <dataset>=====` and `=====GZ-FEATURES-END=====`. That makes the data
+available wherever job logs can be read (`gh api repos/<owner>/<repo>/actions/jobs/<id>/logs`),
+even where artifacts can't be downloaded:
+
+```sh
+gh api repos/<owner>/<repo>/actions/jobs/<job id>/logs > job.log
+node scripts/benchmark/extract-features.mjs job.log guitarset-features.json
+```
+
+Per song the JSON holds: id, GuitarSet metadata (player, style, progression, tempo, key), duration,
+tempo and beat times, the decoder frames, treble and bass chroma per frame, the silence flag,
+salience and RMS, the HMM emission log-likelihoods (frames × 61, without the key prior), the key,
+the Viterbi labels per frame, the final chart, the reference segments (GuitarSet: performed AND
+lead sheet) and the song's WCSR. The quantisation is described in the file's `encoding` field.
+Chroma is stored as the frame maximum plus 0–255 per bin; log-likelihoods as the frame maximum
+plus int16 steps of 0.05 below it. The header carries the dataset's licence, citation and
+attribution (CC BY 4.0): keep them with any copy. The data comes from
+`analyzeRaw(..., { includeScores: true, includeFeatures: true })`. `includeFeatures` is an opt-in
+option, so the app never computes the features.
+
+Size: about 150 bytes of gzip per decoder frame (beat), measured on synthetic audio (real audio
+compresses a little worse). That puts GuitarSet (about 90 min of comping) at roughly 2.5–4 MB of
+base64 and AAM's 100 mixes at roughly 8–14 MB. `BENCH_DUMP_MAX_MB` (default 14) caps it: songs
+are dropped from the end, with a warning, if the dump would be larger.
+
 ### Gate
 
 Leave `BENCH_MIN_MAJMIN` unset and the job only reports. Set it (workflow input `min_majmin`,

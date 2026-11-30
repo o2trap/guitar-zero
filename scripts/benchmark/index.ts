@@ -5,3 +5,4 @@ export * from './zenodo';
 export * from './zip';
 export * from './layout';
 export * from './summary';
+export * from './features';

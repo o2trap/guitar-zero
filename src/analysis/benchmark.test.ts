@@ -8,10 +8,22 @@ import recordFixture from '../../scripts/benchmark/fixtures/zenodo-record.json';
 import aamBeatinfo from '../../scripts/benchmark/fixtures/aam-beatinfo.arff?raw';
 import aamSegments from '../../scripts/benchmark/fixtures/aam-segments.arff?raw';
 import aamOnsets from '../../scripts/benchmark/fixtures/aam-onsets.arff?raw';
+import aamBeatinfoCi from '../../scripts/benchmark/fixtures/aam-beatinfo-ci.arff?raw';
 import { parseEvalLabel, parseLab, type Wcsr } from './evalMetrics';
 import {
+  arffDataPreview,
+  BEGIN_MARKER,
+  compactSong,
+  END_MARKER,
+  extractFeatureBlocks,
+  parseGuitarSetId,
+  quantizeChroma,
+  quantizeLogLik,
+  wrapLines,
   arffHeaderLines,
   arffToSegments,
+  parseArffDataLine,
+  splitCsvLine,
   assertLicense,
   chordsFromAnnotationFiles,
   fileKind,
@@ -175,6 +187,49 @@ describe('benchmark: AAM header-driven chords', () => {
       { start: 3, end: 3.5, label: 'F:maj7' },
       { start: 3.5, end: 4, label: 'G:7' },
     ]);
+  });
+
+  it('reads the beatinfo layout seen in CI (uppercase, single quotes, CRLF, comments, ?)', () => {
+    const expected = [
+      { start: 0, end: 2, label: 'C:maj' },
+      { start: 2, end: 3, label: 'A:min' },
+      { start: 3, end: 3.5, label: 'F:maj7' },
+      { start: 3.5, end: 4, label: 'G:7' },
+    ];
+    const arff = parseArff(aamBeatinfoCi);
+    expect(arff.relation).toBe('Beat information of 0001');
+    expect(arff.attributes.map((a) => a.name)).toEqual(['Start time in seconds', 'Bar count', 'Quarter count', 'Chord name']);
+    expect(arff.dataLineCount).toBe(8);
+    expect(arff.rows[1]).toEqual(['0.5', '1', '2', 'C:maj']);
+    expect(arffToSegments(arff, 'ci', true)).toEqual(expected);
+    expect(chordsFromAnnotationFiles([{ name: '0001_beatinfo.arff', text: aamBeatinfoCi }]).columns).toBe(
+      'time=Start time in seconds end=- dur=- chord=Chord name',
+    );
+    expect(arffDataPreview(aamBeatinfoCi, 2)).toEqual(["0.0,1,1,'C:maj'", "0.5, 1, 2, 'C:maj'"]);
+    // Same file with CRLF forced (in case git normalised the fixture), CR-only and LF-only endings, and a BOM.
+    const lf = aamBeatinfoCi.replace(/\r\n/g, '\n');
+    for (const variant of [lf.replace(/\n/g, '\r\n'), lf.replace(/\n/g, '\r'), lf, `\uFEFF${lf}`]) {
+      expect(arffToSegments(parseArff(variant), 'v', true)).toEqual(expected);
+    }
+  });
+
+  it('reads sparse, tab/space-separated and inline @DATA rows, and doubled quotes', () => {
+    expect(parseArffDataLine("{0 1.5, 3 'C:maj'}", 4)).toEqual(['1.5', '0', '0', 'C:maj']);
+    expect(parseArffDataLine("1.5\t1\t2\t'C:maj'", 4)).toEqual(['1.5', '1', '2', 'C:maj']);
+    expect(parseArffDataLine("1.5 1 2 'C maj'", 4)).toEqual(['1.5', '1', '2', 'C maj']);
+    expect(splitCsvLine("1,'it''s',\"a\\\"b\"")).toEqual(['1', "it's", 'a"b']);
+    const inline = parseArff("@relation x\n@attribute t numeric\n@attribute chord string\n@data 0,'C'\n1,'G'\n");
+    expect(arffToSegments(inline, 'i', true)).toEqual([
+      { start: 0, end: 1, label: 'C' },
+      { start: 1, end: 2, label: 'G' },
+    ]);
+  });
+
+  it('explains unusable rows with the raw @DATA lines', () => {
+    const bad = parseArff("@RELATION r\n@ATTRIBUTE 'Start time in seconds' NUMERIC\n@ATTRIBUTE 'Chord name' STRING\n@DATA\nabc,'C:maj'\n");
+    expect(() => arffToSegments(bad, 'b.arff', true)).toThrow(
+      /no usable rows \(1 without a numeric time in "Start time in seconds"\(#0\), 0 without a label in "Chord name"\(#1\)\).*1 @DATA lines.*first raw lines: "abc,'C:maj'"/,
+    );
   });
 
   it('reads a segment table with start + duration and "C_maj"-style names', () => {
@@ -548,5 +603,81 @@ describe('benchmark: zip reader', () => {
     const groups = planRanges([e(0, 100), e(2000, 100), e(10_000_000, 100)], 20_000_000, 1 << 20);
     expect(groups.map((g) => g.entries.length)).toEqual([2, 1]);
     expect(groups[0].start).toBe(0);
+  });
+});
+
+describe('benchmark: feature dump', () => {
+  it('quantises chroma per frame to 0..255 with the frame max kept', () => {
+    const m = new Float32Array(24);
+    m[0] = 2;
+    m[4] = 1;
+    const q = quantizeChroma(m, 2);
+    expect(q.max).toEqual([2, 0]);
+    expect(q.q.slice(0, 5)).toEqual([255, 0, 0, 0, 128]);
+    expect(q.q.slice(12)).toEqual(new Array(12).fill(0));
+  });
+
+  it('quantises log-likelihoods relative to the frame max (int16 steps)', () => {
+    const q = quantizeLogLik(Float32Array.from([-1, -2, -1.5, 0, -50, -5000]), 2, 3);
+    expect(q.max).toEqual([-1, 0]);
+    expect(q.q).toEqual([0, -20, -10, 0, -1000, -32767]);
+  });
+
+  it('builds a compact song record with references and decoded labels', () => {
+    const vocab = ['N', 'C', 'Cm'];
+    const song = compactSong({
+      id: '00_BN1-129-Eb_comp',
+      meta: parseGuitarSetId('00_BN1-129-Eb_comp'),
+      duration: 2.00049,
+      beat: { bpm: 120.123, beats: [0, 0.5, 1, 1.5], confidence: 0.81234 },
+      scores: {
+        frames: [
+          { start: 0, end: 1 },
+          { start: 1, end: 2 },
+        ],
+        vocab,
+        logLik: Float32Array.from([-3, -1, -2, 0, -50, -50]),
+        key: { tonic: 3, minor: false, strength: 0.5 },
+        features: {
+          treble: new Float32Array(24).fill(0.5),
+          bass: new Float32Array(24),
+          rms: Float32Array.from([0.1234567, 0]),
+          silent: Uint8Array.from([0, 1]),
+          salience: Float32Array.from([1.234, 0]),
+          labels: ['C', 'N'],
+        },
+      },
+      chords: [{ time: 0, duration: 1, chord: 'C' }],
+      references: { performed: [{ start: 0, end: 2, label: 'C:maj' }], leadsheet: [{ start: 0, end: 2, label: 'C:maj7' }] },
+      wcsr: { root: 0.5, majmin: 0.5, sevenths: 0.25 },
+    });
+    expect(song).toMatchObject({
+      id: '00_BN1-129-Eb_comp',
+      meta: { player: '00', style: 'BN', progression: 1, tempo: 129, key: 'Eb', mode: 'comp' },
+      duration: 2,
+      bpm: 120.12,
+      beatConfidence: 0.812,
+      bounds: [0, 1, 2],
+      silent: [0, 1],
+      salience: [1.23, 0],
+      rms: [0.1235, 0],
+      tMax: [0.5, 0.5],
+      bMax: [0, 0],
+      llMax: [-1, 0],
+      ll: [-40, 0, -20, 0, -1000, -1000],
+      decoded: [1, 0],
+      chords: [[0, 1, 'C']],
+      refs: { performed: [[0, 2, 'C:maj']], leadsheet: [[0, 2, 'C:maj7']] },
+      vocab,
+    });
+    expect(parseGuitarSetId('0001')).toBeUndefined();
+  });
+
+  it('round-trips through wrapped log lines with Actions timestamps', () => {
+    const payload = 'QUJD'.repeat(2500); // 10000 chars
+    const lines = [BEGIN_MARKER('guitarset'), ...wrapLines(payload, 4000), END_MARKER];
+    expect(lines.slice(1, -1).map((l) => l.length)).toEqual([4000, 4000, 2000]);
+    const log = ['2026-11-30T22:10:00.0000000Z ##[group]Run node scripts/benchmark/print-features.mjs', ...lines.map((l, i) => `2026-11-30T22:10:0${i % 10}.1234567Z ${l}`), '2026-11-30T22:10:09.9Z done'].join('\r\n');
+    expect(extractFeatureBlocks(`\uFEFF${log}`)).toEqual([{ dataset: 'guitarset', base64: payload }]);
   });
 });

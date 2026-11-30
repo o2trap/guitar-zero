@@ -97,6 +97,7 @@ export async function prepareGuitarSet(ctx) {
       const references = { performed: pick.performed.segments, leadsheet: pick.leadsheet.segments };
       items.push({
         id: p.id,
+        meta: lib.parseGuitarSetId(p.id),
         audioPath: audioPaths.get(p.audio),
         references,
         primary: opts.gsChords,
@@ -208,8 +209,12 @@ export async function prepareAam(ctx) {
     const probeFiles = await readFiles(probe.annotations);
     ctx.log(`[bench] AAM: annotation schema of track ${probe.id}:`);
     for (const f of probeFiles) {
-      const header = /\.arff$/i.test(f.name) ? lib.arffHeaderLines(f.text) : f.text.split(/\r?\n/).slice(0, 3);
-      ctx.log(`[bench]   ${f.name}:\n${header.map((l) => `      ${l}`).join('\n')}`);
+      const isArff = /\.arff$/i.test(f.name);
+      const header = isArff ? lib.arffHeaderLines(f.text) : f.text.split(/\r\n|\r|\n/).slice(0, 3);
+      const data = isArff ? lib.arffDataPreview(f.text, 5) : [];
+      const eol = f.text.includes('\r\n') ? 'CRLF' : f.text.includes('\r') ? 'CR' : 'LF';
+      ctx.log(`[bench]   ${f.name} (${f.text.length} chars, ${eol} line endings):\n${header.map((l) => `      ${l}`).join('\n')}`);
+      if (isArff) ctx.log(`      first ${data.length} @DATA lines (raw):\n${data.map((l) => `        ${JSON.stringify(l)}`).join('\n') || '        (none)'}`);
     }
     const probeChords = lib.chordsFromAnnotationFiles(probeFiles, `AAM track ${probe.id}`); // throws with all headers
     const chordKind = lib.fileKind(probeChords.file);

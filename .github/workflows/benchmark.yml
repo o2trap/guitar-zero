@@ -56,6 +56,8 @@ jobs:
       BENCH_SEED: ${{ inputs.seed }}
       BENCH_MIN_MAJMIN: ${{ inputs.min_majmin || vars.BENCH_MIN_MAJMIN }}
       BENCH_OUT: bench-results
+      # Per-song analyser features, printed to the log by the last step (see docs/BENCHMARK.md).
+      BENCH_DUMP_FEATURES: '1'
     steps:
       - uses: actions/checkout@v4
         with:
@@ -108,3 +110,10 @@ jobs:
           path: bench-results/
           if-no-files-found: warn
           retention-days: 30
+
+      # Last step on purpose: the gzip+base64 feature dump goes into the job log, which can be read
+      # with `gh api .../actions/jobs/<id>/logs` where artifacts can't be downloaded. Decode with
+      # node scripts/benchmark/extract-features.mjs <log> <out.json>.
+      - name: Print feature dump
+        if: always() && env.BENCH_DUMP_FEATURES == '1'
+        run: node scripts/benchmark/print-features.mjs "$BENCH_DATASET" || true

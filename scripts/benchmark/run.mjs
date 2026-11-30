@@ -22,6 +22,10 @@
  *   --keep-wav                 keep decoded WAVs in <cache>/wav (pair them with the .lab files
  *                              written to <out>/<dataset>-labs for scripts/eval-chords.mjs)
  *   --verbose                  per-song log lines with all metrics
+ *   --dump-features            [BENCH_DUMP_FEATURES=1] write <out>/<dataset>-features.json.gz: per-song
+ *                              beats, frames, chroma, HMM logLik, decoded labels, references (see
+ *                              features.ts; print-features.mjs puts it in the log, extract-features.mjs
+ *                              decodes it). BENCH_DUMP_MAX_MB (14) caps the base64 size.
  * Env only: BENCH_MIN_MAJMIN (fail if duration-weighted majmin WCSR is below, e.g. 0.6 or 60),
  *   BENCH_ZENODO_API (default https://zenodo.org/api), BENCH_MIN_REQUEST_INTERVAL_MS (1000),
  *   BENCH_KEEP_ARCHIVE_MAX_MB (256), BENCH_FULL_DOWNLOAD_MAX_MB (2048), BENCH_SONG_TIMEOUT_S (900).
@@ -107,6 +111,8 @@ const policy = {
 const songTimeoutMs = numEnv('BENCH_SONG_TIMEOUT_S', 900) * 1000;
 const verbose = flag('--verbose');
 const keepWav = flag('--keep-wav');
+const dumpFeatures = flag('--dump-features') || process.env.BENCH_DUMP_FEATURES === '1';
+const dumpMaxMB = numEnv('BENCH_DUMP_MAX_MB', 14);
 
 const log = (m) => console.error(m);
 const warnings = [];
@@ -270,8 +276,21 @@ try {
     summary,
     gate,
     warnings,
-    songs: results.map(({ estimate: _estimate, ...r }) => r),
+    songs: results.map(({ estimate: _estimate, features: _features, ...r }) => r),
   };
+  if (dumpFeatures) {
+    await writeFeatureDump(lib, results, {
+      dataset: datasetId,
+      record: report.record,
+      citation: ds.citation,
+      attribution: `${ds.name} (Zenodo record ${record.id}, doi ${record.doi ?? '?'}) by ${record.creators.join('; ') || '?'}, licensed ${license.toUpperCase()}. Cite: ${ds.citation}. Derived features for analyser evaluation only; not shipped.`,
+      license,
+      analysisVersion,
+      commit: sha,
+      generatedAt: report.generatedAt,
+      options: report.options,
+    });
+  }
   await writeFile(join(outDir, `${datasetId}.json`), JSON.stringify(report, null, 1));
   await writeFile(join(outDir, `${datasetId}.md`), md);
   if (process.env.GITHUB_STEP_SUMMARY) await appendFile(process.env.GITHUB_STEP_SUMMARY, md + '\n');
@@ -298,6 +317,31 @@ try {
 
 // ------------------------------------------------------------------------------------------------
 
+/**
+ * Gzip all songs' compact features into <out>/<dataset>-features.json.gz (printed to the log by
+ * print-features.mjs). Drops songs from the end if the base64 would exceed BENCH_DUMP_MAX_MB.
+ */
+async function writeFeatureDump(lib, results, header) {
+  const { gzipSync } = await import('node:zlib');
+  const songs = results.filter((r) => r.features).map((r) => r.features);
+  // One vocabulary for the document (the analyser's N + 12 roots x {maj, min, 7, maj7, m7}); songs that differ keep their own.
+  const vocab = songs[0]?.vocab ?? [];
+  for (const s of songs) if (s.vocab && s.vocab.length === vocab.length && s.vocab.every((v, i) => v === vocab[i])) delete s.vocab;
+  let keep = songs.length;
+  let gz;
+  for (;;) {
+    const doc = { format: lib.FEATURES_FORMAT, ...header, encoding: lib.FEATURE_ENCODING, llStep: lib.LL_STEP, vocab, songCount: songs.length, songsIncluded: keep, songs: songs.slice(0, keep) };
+    gz = gzipSync(JSON.stringify(doc), { level: 9 });
+    const b64MB = (Math.ceil(gz.length / 3) * 4) / 1048576;
+    if (b64MB <= dumpMaxMB || keep <= 1) break;
+    keep = Math.max(1, Math.floor(keep * (dumpMaxMB / b64MB) * 0.97));
+    warn(`feature dump too large (${b64MB.toFixed(1)} MB base64); keeping the first ${keep} of ${songs.length} songs (BENCH_DUMP_MAX_MB=${dumpMaxMB})`);
+  }
+  const path = join(outDir, `${header.dataset}-features.json.gz`);
+  await writeFile(path, gz);
+  log(`[bench] feature dump: ${keep} songs, ${lib.formatBytes(gz.length)} gzip, ${lib.formatBytes(Math.ceil(gz.length / 3) * 4)} base64 -> ${path}`);
+}
+
 function gitSha() {
   try {
     return execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
@@ -316,6 +360,8 @@ async function analyseAll(items, jobs, cacheDir, labDir, lib) {
     vocab: it.vocab,
     wavPath: join(cacheDir, 'wav', `${it.id}.wav`),
     keepWav,
+    meta: it.meta,
+    dumpFeatures,
   }));
   const total = queue.length;
   const results = [];

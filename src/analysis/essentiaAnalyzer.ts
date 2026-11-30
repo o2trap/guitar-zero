@@ -75,6 +75,25 @@ export interface ChordScores {
   key: Key | null;
   /** Song seconds per audio second the frames were analysed with (the `timeScale` option). */
   timeScale: number;
+  /**
+   * Only with `includeFeatures` (evaluation tooling, e.g. scripts/benchmark): the decoder's input
+   * per frame (same frames) and its raw Viterbi output, before short chords are absorbed.
+   */
+  features?: ChordFeatures;
+}
+
+/** Per-frame decoder input + output (`AnalyzeOptions.includeFeatures`). Chroma bins: C = 0. */
+export interface ChordFeatures {
+  /** frames x 12, row-major, as aggregated per frame (before the model's own normalisation). */
+  treble: Float32Array;
+  bass: Float32Array;
+  /** Frame RMS and the silence flag the model used. */
+  rms: Float32Array;
+  silent: Uint8Array;
+  /** Tonal salience (chroma energy relative to the median non-silent frame). */
+  salience: Float32Array;
+  /** Viterbi label per frame (with the key prior). */
+  labels: ChordLabel[];
 }
 
 /** Analysis output before levels are built (times in seconds of the analysed audio). */
@@ -177,6 +196,8 @@ export interface AnalyzeOptions {
   key?: 'chords' | 'essentia' | 'profile' | 'none';
   /** Also return per-frame emission scores (`RawAnalysis.scores`; hmm engine only). Default false. */
   includeScores?: boolean;
+  /** With `includeScores`: also attach `scores.features` (per-frame chroma etc.). Default false. */
+  includeFeatures?: boolean;
 }
 
 /**
@@ -353,6 +374,7 @@ function hmmChords(
     const frames: ChordScores['frames'] = [];
     for (let j = 0; j < n; j++) frames.push({ start: bounds[j], end: bounds[j + 1] });
     scores = { frames, vocab, logLik, key, timeScale };
+    if (options.includeFeatures) scores.features = { treble: agg.treble, bass: agg.bass, rms: agg.rms, silent, salience, labels: [...labels] };
   }
   report('chords', 0.5);
 

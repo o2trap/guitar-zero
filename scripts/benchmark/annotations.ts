@@ -140,54 +140,136 @@ export interface Arff {
   relation: string;
   attributes: ArffAttribute[];
   rows: string[][];
+  /** Number of @DATA lines read, and the first few verbatim (for error messages and logs). */
+  dataLineCount: number;
+  firstDataLines: string[];
 }
 
-/** Split one ARFF/CSV line on commas, honouring '...' and "..." quoting. */
-export function splitCsvLine(line: string, sep = ','): string[] {
+/**
+ * Split one ARFF/CSV line on a separator, honouring '...' and "..." quoting, backslash escapes and
+ * doubled quotes ('it''s'). `sep` may be a character or "whitespace". Fields are trimmed.
+ */
+export function splitCsvLine(line: string, sep: string = ','): string[] {
+  const isSep = sep === 'whitespace' ? (ch: string) => ch === ' ' || ch === '\t' : (ch: string) => ch === sep;
   const out: string[] = [];
   let cur = '';
   let quote: string | null = null;
+  let quoted = false;
   for (let i = 0; i < line.length; i++) {
     const ch = line[i];
     if (quote) {
       if (ch === '\\' && i + 1 < line.length) cur += line[++i];
+      else if (ch === quote && line[i + 1] === quote) cur += line[++i];
       else if (ch === quote) quote = null;
       else cur += ch;
-    } else if (ch === "'" || ch === '"') quote = ch;
-    else if (ch === sep) {
-      out.push(cur.trim());
+    } else if ((ch === "'" || ch === '"') && !cur.trim()) {
+      quote = ch;
+      quoted = true;
       cur = '';
+    } else if (isSep(ch)) {
+      if (sep !== 'whitespace' || cur || quoted) out.push(quoted ? cur : cur.trim());
+      cur = '';
+      quoted = false;
     } else cur += ch;
   }
-  out.push(cur.trim());
+  if (sep !== 'whitespace' || cur || quoted) out.push(quoted ? cur : cur.trim());
   return out;
 }
+
+/** Drop a trailing "% comment" that is outside quotes. */
+function stripComment(line: string): string {
+  let quote: string | null = null;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (quote) {
+      if (ch === '\\') i++;
+      else if (ch === quote) quote = null;
+    } else if (ch === "'" || ch === '"') quote = ch;
+    else if (ch === '%') return line.slice(0, i).trim();
+  }
+  return line;
+}
+
+/** One @DATA line -> fields: dense (comma, else tab / semicolon / whitespace separated) or sparse "{i v, j w}". */
+export function parseArffDataLine(line: string, nAttributes: number): string[] {
+  if (line.startsWith('{') && line.endsWith('}')) {
+    const row = new Array<string>(nAttributes).fill('0');
+    for (const pair of splitCsvLine(line.slice(1, -1))) {
+      const m = /^(\d+)\s+([\s\S]*)$/.exec(pair);
+      if (m && Number(m[1]) < nAttributes) row[Number(m[1])] = splitCsvLine(m[2], 'whitespace').join(' ');
+    }
+    return row;
+  }
+  let fields = splitCsvLine(line, ',');
+  if (fields.length < nAttributes) {
+    for (const sep of ['\t', ';', 'whitespace']) {
+      const alt = splitCsvLine(line, sep);
+      if (alt.length > fields.length) fields = alt;
+      if (fields.length >= nAttributes) break;
+    }
+  }
+  return fields;
+}
+
+const KEYWORD_RE = /^@(relation|attribute|data)\b\s*([\s\S]*)$/i;
 
 export function parseArff(text: string): Arff {
   const attributes: ArffAttribute[] = [];
   const rows: string[][] = [];
+  const firstDataLines: string[] = [];
+  let dataLineCount = 0;
   let relation = '';
   let inData = false;
-  for (const raw of text.split(/\r?\n/)) {
+  const addData = (line: string) => {
+    const body = stripComment(line);
+    if (!body) return;
+    dataLineCount++;
+    if (firstDataLines.length < 5) firstDataLines.push(line);
+    rows.push(parseArffDataLine(body, attributes.length));
+  };
+  for (const raw of text.replace(/^\uFEFF/, '').split(/\r\n|\r|\n/)) {
     const line = raw.trim();
     if (!line || line.startsWith('%')) continue;
-    if (!inData) {
-      const low = line.toLowerCase();
-      if (low.startsWith('@relation')) relation = line.slice(9).trim().replace(/^['"]|['"]$/g, '');
-      else if (low.startsWith('@attribute')) {
-        const rest = line.slice(10).trim();
-        const m = /^(?:'([^']*)'|"([^"]*)"|(\S+))\s+(.*)$/.exec(rest);
-        if (!m) throw new Error(`ARFF: cannot read attribute line "${line}"`);
-        const name = m[1] ?? m[2] ?? m[3];
-        const typeText = m[4].trim();
-        attributes.push({ name, type: typeText.startsWith('{') ? 'nominal' : typeText.split(/\s+/)[0].toLowerCase() });
-      } else if (low.startsWith('@data')) inData = true;
+    if (inData) {
+      addData(line);
       continue;
     }
-    rows.push(splitCsvLine(line));
+    const kw = KEYWORD_RE.exec(line);
+    if (!kw) continue;
+    const word = kw[1].toLowerCase();
+    const rest = kw[2].trim();
+    if (word === 'relation') relation = rest.replace(/^['"]|['"]$/g, '');
+    else if (word === 'attribute') {
+      const m = /^(?:'((?:[^'\\]|\\.)*)'|"((?:[^"\\]|\\.)*)"|(\S+))\s+([\s\S]*)$/.exec(rest);
+      if (!m) throw new Error(`ARFF: cannot read attribute line "${line}"`);
+      const name = m[1] ?? m[2] ?? m[3];
+      const typeText = m[4].trim();
+      attributes.push({ name, type: typeText.startsWith('{') ? 'nominal' : typeText.split(/\s+/)[0].toLowerCase() });
+    } else {
+      inData = true;
+      if (rest) addData(rest);
+    }
   }
   if (!attributes.length) throw new Error('ARFF: no @attribute lines (is this an ARFF file?)');
-  return { relation, attributes, rows };
+  return { relation, attributes, rows, dataLineCount, firstDataLines };
+}
+
+/** The first `n` @DATA lines of an ARFF text, verbatim (for logs; works even if parsing fails). */
+export function arffDataPreview(text: string, n = 5): string[] {
+  const out: string[] = [];
+  let inData = false;
+  for (const raw of text.replace(/^\uFEFF/, '').split(/\r\n|\r|\n/)) {
+    const line = raw.trim();
+    if (!inData) {
+      const kw = KEYWORD_RE.exec(line);
+      if (kw && kw[1].toLowerCase() === 'data') {
+        inData = true;
+        if (kw[2].trim()) out.push(kw[2].trim());
+      }
+    } else if (line && !line.startsWith('%')) out.push(line);
+    if (out.length >= n) break;
+  }
+  return out;
 }
 
 const isNumericType = (t: string) => t === 'numeric' || t === 'real' || t === 'integer';
@@ -285,13 +367,17 @@ export function mergeSameLabel(segs: readonly LabeledSegment[]): LabeledSegment[
 
 /** One-line description of an ARFF table, for error messages. */
 export function describeArff(arff: Arff, fileName = 'ARFF'): string {
-  return `${fileName}: relation "${arff.relation}", attributes [${arff.attributes.map((x) => `${x.name}:${x.type}`).join(', ')}], first row [${(arff.rows[0] ?? []).join(', ')}]`;
+  const raw = arff.firstDataLines.slice(0, 3).map((l) => JSON.stringify(l.slice(0, 160))).join(' ') || '(none)';
+  return (
+    `${fileName}: relation "${arff.relation}", attributes [${arff.attributes.map((x) => `${x.name}:${x.type}`).join(', ')}], ` +
+    `${arff.dataLineCount} @DATA lines, first parsed row [${(arff.rows[0] ?? []).map((f) => JSON.stringify(f)).join(', ')}], first raw lines: ${raw}`
+  );
 }
 
 /** The @relation / @attribute lines of an ARFF file (for logs). */
 export function arffHeaderLines(text: string): string[] {
   const out: string[] = [];
-  for (const raw of text.split(/\r?\n/)) {
+  for (const raw of text.replace(/^\uFEFF/, '').split(/\r\n|\r|\n/)) {
     const line = raw.trim();
     if (/^@data/i.test(line)) break;
     if (/^@(relation|attribute)/i.test(line)) out.push(line);
@@ -309,18 +395,31 @@ export function arffToSegments(arff: Arff, fileName = 'ARFF', requireChord = fal
   const c = findArffChordColumns(arff, requireChord);
   if (!c) throw new Error(`cannot find start-time and chord-label columns. ${describeArff(arff, fileName)}`);
   const starts: Array<{ start: number; end: number | null; label: string }> = [];
+  let badTime = 0;
+  let noLabel = 0;
   for (const r of arff.rows) {
     const start = Number(r[c.start]);
-    if (!Number.isFinite(start)) continue;
+    if (r[c.start] === undefined || r[c.start] === '' || !Number.isFinite(start)) {
+      badTime++;
+      continue;
+    }
     let end: number | null = null;
     if (c.end >= 0) end = Number(r[c.end]);
     else if (c.dur >= 0) end = start + Number(r[c.dur]);
     if (end !== null && !Number.isFinite(end)) end = null;
     const label = c.label >= 0 ? r[c.label] : r[c.root] === undefined ? undefined : `${r[c.root]}:${r[c.type]}`;
-    if (label === undefined || label === '?' || label === '') continue;
+    if (label === undefined || label === '?' || label === '') {
+      noLabel++;
+      continue;
+    }
     starts.push({ start, end, label: normalizeChordLabel(label) || 'X' });
   }
-  if (!starts.length) throw new Error(`no usable rows. ${describeArff(arff, fileName)}`);
+  if (!starts.length) {
+    const n = (i: number) => (i >= 0 ? `"${arff.attributes[i].name}"(#${i})` : '-');
+    throw new Error(
+      `no usable rows (${badTime} without a numeric time in ${n(c.start)}, ${noLabel} without a label in ${c.label >= 0 ? n(c.label) : `${n(c.root)}+${n(c.type)}`}). ${describeArff(arff, fileName)}`,
+    );
+  }
   return mergeSameLabel(closeSegments(starts));
 }
 
