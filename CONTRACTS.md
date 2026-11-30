@@ -31,3 +31,16 @@ All chart times are SONG time derived from `player.getCurrentTime()`, never wall
 | `src/youtube/gate.ts` | Pure. `class PlaybackGate` — decides accept/drop per block from player state + whether `getCurrentTime()` advances at ~playbackRate vs AudioContext time (catches ads/buffering/stalls). Exposes `status: 'playing'\|'buffering'\|'ad-or-stalled'\|'paused'\|'ended'` |
 | `src/youtube/quickScan.ts` | `runQuickScan(player: YtPlayer, capture: TabCapture, onProgress: (p: ScanProgress) => void, signal?): Promise<Chart>` — plays from 0 at 2x, records via AudioWorklet, gates, maps, analyses (via `analyzeAudio` + time mapping), builds levels in song time. `ScanProgress { phase: 'capturing'\|'paused-ad'\|'buffering'\|'analysing'\|'done'; songTime; duration; coverage: number /*0..1 of song captured*/ }` |
 | `src/youtube/videoClock.ts` | `class VideoClock` — smooth song time for PLAY mode from `player.getCurrentTime()` (interpolated with performance.now() between samples, re-anchored on drift > 50 ms / seek / rate change / pause) |
+
+## Stage 3 — Mic scoring + calibration tutorial
+
+| Module | Exports |
+|---|---|
+| `src/mic/chroma.ts` | Pure. `computeChroma(frame: Float32Array, sampleRate): Float32Array(12)` (FFT magnitude → pitch classes, 80 Hz–2 kHz, harmonic weighting, normalised) |
+| `src/mic/chordMatch.ts` | Pure. `matchChord(chroma, expected?: ChordLabel): { best: ChordLabel; bestScore: number; expectedScore?: number; chordOk?: boolean; confidence: number }` — templates for all 24 maj/min triads (+ "N" for noise/silence). `chordOk` true when expected is the best or within a margin of it and above an absolute threshold; tunable per difficulty via `opts` |
+| `src/mic/onset.ts` | Pure. `class OnsetDetector` — spectral-flux strum onset detection with adaptive threshold + refractory period; `push(frame, frameTime): Onset \| null` where `Onset { time /* AudioContext seconds */, strength }` |
+| `src/mic/mic-worklet.ts` | AudioWorkletProcessor forwarding mono frames (with frame index) from the mic |
+| `src/mic/micInput.ts` | `startMic(opts?: { deviceId? }): Promise<MicInput>` — getUserMedia({audio:{echoCancellation:false, noiseSuppression:false, autoGainControl:false}}); `MicInput { ctx, level(): number /*RMS 0..1*/, onStrum(cb: (s: Strum) => void): () => void, setExpectedChordProvider(fn: (ctxTime) => ChordLabel \| null), stop() }`, `Strum { ctxTime, strength, chord: ChordLabel, chordOk?: boolean, confidence }` — chroma taken from a ~120–200 ms window after the onset; `MicError{code:'denied'\|'no-device'\|'insecure'\|'unsupported'\|'failed'}` |
+| `src/mic/calibration.ts` | Pure. `estimateLatency(clickTimes: number[], onsetTimes: number[]): { offsetMs: number; jitterMs: number; matched: number; ok: boolean }` (nearest-click matching, outlier rejection, median) |
+| `src/mic/guitarSynth.ts` | Test/tutorial helper. Karplus-Strong strummed guitar chord from `chordShape()` → Float32Array; used by tests and the tutorial demo song |
+| `src/screens/play/input.ts` | `interface InputSource { start(); stop(); onStrum(cb: (songTime: number, chordOk?: boolean) => void) }` — `TapInput` (existing keys/touch/gamepad) and `MicInputSource` (maps ctxTime → song time via the transport/clock, applies latency offset) |
