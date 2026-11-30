@@ -1,0 +1,49 @@
+{
+  "annotations": [
+    {
+      "namespace": "beat_position",
+      "data": [{ "time": 0.0, "duration": 0.0, "value": { "position": 1, "measure": 1, "num_beats": 4, "beat_units": 4 }, "confidence": null }],
+      "annotation_metadata": { "curator": { "name": "", "email": "" }, "annotator": {}, "version": "", "corpus": "", "annotation_tools": "", "annotation_rules": "", "validation": "", "data_source": "" },
+      "sandbox": {},
+      "time": 0,
+      "duration": null
+    },
+    {
+      "namespace": "chord",
+      "data": [
+        { "time": 0.0, "duration": 2.0, "value": "Eb:maj7", "confidence": 1.0 },
+        { "time": 2.0, "duration": 2.0, "value": "C:min7", "confidence": 1.0 },
+        { "time": 4.0, "duration": 2.0, "value": "F:7", "confidence": 1.0 },
+        { "time": 6.0, "duration": 2.0, "value": "Bb:7(b9)", "confidence": 1.0 }
+      ],
+      "annotation_metadata": { "curator": { "name": "", "email": "" }, "annotator": {}, "version": "", "corpus": "", "annotation_tools": "", "annotation_rules": "", "validation": "", "data_source": "" },
+      "sandbox": {},
+      "time": 0,
+      "duration": 8.0
+    },
+    {
+      "namespace": "chord",
+      "data": [
+        { "time": 0.0, "duration": 1.9, "value": "Eb:maj7", "confidence": 1.0 },
+        { "time": 1.9, "duration": 2.1, "value": "C:min7", "confidence": 1.0 },
+        { "time": 4.0, "duration": 2.0, "value": "F:7", "confidence": 1.0 },
+        { "time": 6.0, "duration": 1.5, "value": "Bb:7", "confidence": 1.0 },
+        { "time": 7.5, "duration": 0.5, "value": "N", "confidence": 1.0 }
+      ],
+      "annotation_metadata": { "curator": { "name": "", "email": "" }, "annotator": {}, "version": "", "corpus": "", "annotation_tools": "", "annotation_rules": "", "validation": "", "data_source": "" },
+      "sandbox": {},
+      "time": 0,
+      "duration": 8.0
+    },
+    {
+      "namespace": "key_mode",
+      "data": [{ "time": 0.0, "duration": 8.0, "value": "Eb:major", "confidence": 1.0 }],
+      "annotation_metadata": { "curator": { "name": "", "email": "" }, "annotator": {}, "version": "", "corpus": "", "annotation_tools": "", "annotation_rules": "", "validation": "", "data_source": "" },
+      "sandbox": {},
+      "time": 0,
+      "duration": 8.0
+    }
+  ],
+  "file_metadata": { "title": "00_BN1-129-Eb_comp", "artist": "", "release": "", "duration": 8.0, "identifiers": {}, "jams_version": "0.3.1" },
+  "sandbox": {}
+}

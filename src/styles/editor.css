@@ -734,6 +734,43 @@ button.gz-ed-chip:hover {
   margin: 0 auto 0 0;
 }
 
+.gz-sheet__busy {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: min(320px, 100%);
+}
+
+/* "Doesn't seem to match this recording" panel (sheet aligner). */
+.gz-sheet__check {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--warn);
+  background: rgba(255, 181, 71, 0.08);
+}
+
+.gz-sheet__check p {
+  margin: 0;
+}
+
+.gz-sheet__check-title {
+  color: var(--warn);
+  font-weight: 700;
+}
+
+.gz-sheet__check-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.gz-ed__notice {
+  margin: 0;
+}
+
 .gz-sheet__actions .gz-btn:disabled {
   opacity: 0.45;
   transform: none;

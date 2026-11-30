@@ -20,7 +20,7 @@ function checkTrack(out: ChordEvent[], duration: number) {
   expect(last.time + last.duration).toBeCloseTo(duration, 3);
 }
 
-describe('naiveAlign (temporary)', () => {
+describe('naiveAlign (fallback)', () => {
   it('uses the automatic boundaries exactly when counts match', () => {
     const out = naiveAlignChords(['D', 'A', 'Bm', 'G'], chart(AUTO));
     expect(out).toEqual([ev(0, 2, 'N'), ev(2, 4, 'D'), ev(6, 4, 'A'), ev(10, 4, 'Bm'), ev(14, 4, 'G'), ev(18, 2, 'N')]);

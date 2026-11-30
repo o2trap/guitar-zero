@@ -1,0 +1,459 @@
+/**
+ * Offline tests for the real-audio chord benchmark helpers (scripts/benchmark/*.ts). The benchmark
+ * itself downloads datasets and only runs in CI (.github/workflows/benchmark.yml).
+ */
+import { describe, expect, it } from 'vitest';
+import jamsText from '../../scripts/benchmark/fixtures/guitarset-tiny.jams?raw';
+import recordFixture from '../../scripts/benchmark/fixtures/zenodo-record.json';
+import { parseEvalLabel, parseLab, type Wcsr } from './evalMetrics';
+import {
+  arffToSegments,
+  assertLicense,
+  auditLabels,
+  checkMinMajmin,
+  crc32,
+  delimitedToSegments,
+  extractEntries,
+  harteToVocab,
+  listZip,
+  matchGuitarSet,
+  matchNumberedTracks,
+  parseArff,
+  parseChordAnnotation,
+  parseHarte,
+  parseJamsChords,
+  parseThreshold,
+  parseZenodoRecord,
+  pickGuitarSetArchives,
+  pickGuitarSetChords,
+  planRanges,
+  recordFingerprint,
+  renderMarkdown,
+  seededSample,
+  segmentsToLab,
+  segmentsToVocab,
+  summarize,
+  trackIdOf,
+  type SongResult,
+  type ZipEntry,
+} from '../../scripts/benchmark';
+
+describe('benchmark: Harte -> game vocabulary', () => {
+  it('keeps the five vocabulary qualities and N', () => {
+    expect(harteToVocab('C:maj')).toBe('C');
+    expect(harteToVocab('A:min')).toBe('Am');
+    expect(harteToVocab('G:7')).toBe('G7');
+    expect(harteToVocab('Eb:maj7')).toBe('D#maj7');
+    expect(harteToVocab('B:min7')).toBe('Bm7');
+    expect(harteToVocab('N')).toBe('N');
+  });
+
+  it('reduces other qualities with the chord-sheet rules', () => {
+    expect(harteToVocab('B:dim')).toBe('Bm');
+    expect(harteToVocab('B:hdim7')).toBe('Bm7');
+    expect(harteToVocab('C#:dim7')).toBe('C#m');
+    expect(harteToVocab('F:aug')).toBe('F');
+    expect(harteToVocab('D:sus4')).toBe('D');
+    expect(harteToVocab('D:sus2')).toBe('D');
+    expect(harteToVocab('G:9')).toBe('G7');
+    expect(harteToVocab('G:13')).toBe('G7');
+    expect(harteToVocab('C:maj9')).toBe('Cmaj7');
+    expect(harteToVocab('A:min9')).toBe('Am7');
+    expect(harteToVocab('A:min11')).toBe('Am7');
+    expect(harteToVocab('C:maj6')).toBe('C');
+    expect(harteToVocab('A:min6')).toBe('Am');
+    expect(harteToVocab('A:minmaj7')).toBe('Am');
+    expect(harteToVocab('E:5')).toBe('E');
+    expect(harteToVocab('E:1')).toBe('E');
+  });
+
+  it('drops basses and added degrees, reads degree lists, flats and double accidentals', () => {
+    expect(harteToVocab('C:maj/3')).toBe('C');
+    expect(harteToVocab('G/5')).toBe('G');
+    expect(harteToVocab('Bb:7(b9)')).toBe('A#7');
+    expect(harteToVocab('C:(1,b3,5)')).toBe('Cm');
+    expect(harteToVocab('C:(1,3,5,b7)')).toBe('C7');
+    expect(harteToVocab('C:(1,b3,b5)')).toBe('Cm');
+    expect(harteToVocab('Cb:maj')).toBe('B');
+    expect(harteToVocab('Dbb:min')).toBe('Cm');
+    expect(parseHarte('A:min7/b3')).toEqual({ root: 9, shorthand: 'min7', degrees: [], bass: 'b3' });
+  });
+
+  it('accepts plain chord symbols and rejects X / garbage', () => {
+    expect(harteToVocab('Am7')).toBe('Am7');
+    expect(harteToVocab('Bb')).toBe('A#');
+    expect(harteToVocab('X')).toBeNull();
+    expect(harteToVocab('C:weird')).toBeNull();
+    expect(harteToVocab('hello')).toBeNull();
+  });
+});
+
+describe('benchmark: JAMS -> .lab', () => {
+  it('reads both GuitarSet chord annotations and picks performed vs lead sheet by position', () => {
+    const j = parseJamsChords(jamsText);
+    expect(j.duration).toBe(8);
+    expect(j.namespaces).toEqual(['beat_position', 'chord', 'chord', 'key_mode']);
+    expect(j.chords).toHaveLength(2);
+    const pick = pickGuitarSetChords(j);
+    expect(pick.rule).toBe('position');
+    expect(pick.leadsheet.segments.map((s) => s.label)).toEqual(['Eb:maj7', 'C:min7', 'F:7', 'Bb:7(b9)']);
+    expect(pick.performed.segments.at(-1)).toEqual({ start: 7.5, end: 8, label: 'N' });
+  });
+
+  it('uses annotation metadata when it names the two versions', () => {
+    const doc = JSON.parse(jamsText);
+    const [a, b] = doc.annotations.filter((x: { namespace: string }) => x.namespace === 'chord');
+    a.annotation_metadata.data_source = 'inferred from the transcription';
+    b.annotation_metadata.data_source = 'lead sheet';
+    const pick = pickGuitarSetChords(parseJamsChords(JSON.stringify(doc)));
+    expect(pick.rule).toBe('metadata');
+    expect(pick.performed.index).toBe(0);
+    expect(pick.leadsheet.index).toBe(1);
+  });
+
+  it('fails loudly when the chord annotations are not the expected pair', () => {
+    const doc = JSON.parse(jamsText);
+    doc.annotations = doc.annotations.filter((x: { namespace: string }, i: number) => x.namespace !== 'chord' || i === 1);
+    expect(() => pickGuitarSetChords(parseJamsChords(JSON.stringify(doc)), 'x.jams')).toThrow(/x\.jams: expected exactly 2 "chord" annotations.*found 1.*beat_position, chord, key_mode/);
+  });
+
+  it('accepts the dict-of-arrays JAMS data layout', () => {
+    const doc = { annotations: [{ namespace: 'chord', data: { time: [0, 1], duration: [1, 1], value: ['C:maj', 'G:7'], confidence: [1, 1] } }] };
+    expect(parseJamsChords(JSON.stringify(doc)).chords[0].segments).toEqual([
+      { start: 0, end: 1, label: 'C:maj' },
+      { start: 1, end: 2, label: 'G:7' },
+    ]);
+  });
+
+  it('round-trips through .lab and maps to the vocabulary', () => {
+    const segs = pickGuitarSetChords(parseJamsChords(jamsText)).leadsheet.segments;
+    const lab = segmentsToLab(segs);
+    expect(lab.split('\n')[0]).toBe('0.000\t2.000\tEb:maj7');
+    expect(parseLab(lab)).toEqual(segs);
+    expect(segmentsToVocab(segs).map((s) => s.label)).toEqual(['D#maj7', 'Cm7', 'F7', 'A#7']);
+    expect(segmentsToVocab([{ start: 0, end: 1, label: 'X' }])[0].label).toBe('X');
+  });
+
+  it('audits how much reference time each metric can score', () => {
+    const a = auditLabels(
+      [
+        { start: 0, end: 1, label: 'N' },
+        { start: 1, end: 3, label: 'C:maj' },
+        { start: 3, end: 4, label: 'D:sus4' },
+        { start: 4, end: 5, label: 'X' },
+      ],
+      parseEvalLabel,
+    );
+    expect(a).toMatchObject({ total: 5, noChord: 1, excludedMajmin: 2, unparseable: 1, unparseableExamples: ['X'] });
+  });
+});
+
+describe('benchmark: other annotation formats', () => {
+  it('reads ARFF with start-only rows (ends from the next start)', () => {
+    const arff = parseArff(`% AMUSE-style\n@RELATION 'chords'\n@ATTRIBUTE 'Start Time' NUMERIC\n@ATTRIBUTE Chord STRING\n@DATA\n0.0,'C:maj'\n2.0,'A:min'\n4.0,'F:maj'\n`);
+    expect(arff.attributes).toEqual([
+      { name: 'Start Time', type: 'numeric' },
+      { name: 'Chord', type: 'string' },
+    ]);
+    expect(arffToSegments(arff)).toEqual([
+      { start: 0, end: 2, label: 'C:maj' },
+      { start: 2, end: 4, label: 'A:min' },
+      { start: 4, end: 6, label: 'F:maj' },
+    ]);
+  });
+
+  it('reads ARFF with start/end and with separate root/type columns', () => {
+    const se = parseArff('@relation c\n@attribute onset numeric\n@attribute offset numeric\n@attribute label {C,G}\n@data\n0,1.5,C\n1.5,3,G\n');
+    expect(arffToSegments(se)).toEqual([
+      { start: 0, end: 1.5, label: 'C' },
+      { start: 1.5, end: 3, label: 'G' },
+    ]);
+    const rt = parseArff('@relation c\n@attribute time numeric\n@attribute duration numeric\n@attribute root string\n@attribute type string\n@data\n0,2,"D","min"\n');
+    expect(arffToSegments(rt)).toEqual([{ start: 0, end: 2, label: 'D:min' }]);
+  });
+
+  it('explains what it found when ARFF columns are not recognised', () => {
+    const bad = parseArff('@relation beats\n@attribute bar string\n@data\nx\n');
+    expect(() => arffToSegments(bad, 'b.arff')).toThrow(/b\.arff: relation "beats", attributes \[bar:string\]/);
+  });
+
+  it('reads .lab, CSV and start-label text', () => {
+    expect(delimitedToSegments('0 1 C:maj\n1 2 G')).toEqual([
+      { start: 0, end: 1, label: 'C:maj' },
+      { start: 1, end: 2, label: 'G' },
+    ]);
+    expect(delimitedToSegments('start,end,chord\n0,1.5,"A:min"\n1.5,3,"E:7"\n')).toEqual([
+      { start: 0, end: 1.5, label: 'A:min' },
+      { start: 1.5, end: 3, label: 'E:7' },
+    ]);
+    expect(delimitedToSegments('0.0\tC\n2.0\tG\n')).toEqual([
+      { start: 0, end: 2, label: 'C' },
+      { start: 2, end: 4, label: 'G' },
+    ]);
+    expect(parseChordAnnotation('0001_chords.txt', '0 1 C:maj\n')).toHaveLength(1);
+    expect(() => parseChordAnnotation('0001_chords.txt', 'nothing useful here')).toThrow(/no chord segments found. First lines: nothing useful/);
+  });
+});
+
+const W = (root: number, majmin: number, sevenths: number, seconds: number): Wcsr => ({
+  root,
+  majmin,
+  sevenths,
+  totals: { root: seconds, majmin: seconds, sevenths: seconds },
+});
+
+describe('benchmark: summary and thresholds', () => {
+  const results: SongResult[] = [
+    { id: 'a', duration: 100, wcsr: W(0.95, 0.9, 0.8, 100), wcsrVocab: W(0.95, 0.88, 0.8, 100), extra: { leadsheet: W(0.9, 0.85, 0.7, 100) }, analysisMs: 6000, nEst: 10, nRef: 10 },
+    { id: 'b', duration: 50, wcsr: W(0.8, 0.8, 0.6, 50), wcsrVocab: W(0.8, 0.8, 0.6, 50), analysisMs: 3000 },
+    { id: 'c', duration: 50, wcsr: W(0.6, 0.55, 0.4, 50), wcsrVocab: W(0.6, 0.5, 0.4, 50), analysisMs: 3000 },
+    { id: 'd', duration: 100, wcsr: W(0.3, 0.2, 0.1, 100), wcsrVocab: W(0.3, 0.2, 0.1, 100), analysisMs: 6000 },
+    { id: 'silent', duration: 10, wcsr: { root: 1, majmin: 0, sevenths: 0, totals: { root: 10, majmin: 0, sevenths: 0 } }, analysisMs: 600 },
+    { id: 'broken', duration: 0, error: 'ffmpeg failed' },
+  ];
+
+  it('computes weighted and per-song WCSR and "songs accurate" shares', () => {
+    const s = summarize(results);
+    expect(s).toMatchObject({ songs: 6, evaluated: 4, errors: 1, notEvaluable: 1, audioSeconds: 310 });
+    expect(s.weighted.majmin).toBeCloseTo((90 + 40 + 27.5 + 20) / 300, 6);
+    expect(s.mean.majmin).toBeCloseTo((0.9 + 0.8 + 0.55 + 0.2) / 4, 6);
+    expect(s.medianMajmin).toBeCloseTo((0.8 + 0.55) / 2, 6);
+    expect(s.atLeast).toEqual([
+      { threshold: 0.8, count: 2, fraction: 0.5 },
+      { threshold: 0.7, count: 2, fraction: 0.5 },
+      { threshold: 0.5, count: 3, fraction: 0.75 },
+    ]);
+    expect(s.worst.map((r) => r.id)).toEqual(['d', 'c', 'b', 'a']);
+    expect(s.extraWeightedMajmin.leadsheet).toBeCloseTo(0.85, 6);
+    expect(s.weightedVocabMajmin).toBeCloseTo((88 + 40 + 25 + 20) / 300, 6);
+    expect(s.msPerAudioMinute).toBeCloseTo(18600 / (310 / 60), 6);
+  });
+
+  it('parses BENCH_MIN_MAJMIN as a fraction or a percentage', () => {
+    expect(parseThreshold(undefined)).toBeNull();
+    expect(parseThreshold('')).toBeNull();
+    expect(parseThreshold('0.6')).toBe(0.6);
+    expect(parseThreshold('60')).toBe(0.6);
+    expect(parseThreshold('60%')).toBe(0.6);
+    expect(parseThreshold('1')).toBe(1);
+    expect(() => parseThreshold('abc')).toThrow(/BENCH_MIN_MAJMIN/);
+    expect(() => parseThreshold('150')).toThrow(/at most 100%/);
+  });
+
+  it('gates only when a minimum is set', () => {
+    const s = summarize(results);
+    expect(checkMinMajmin(s, null).ok).toBe(true);
+    expect(checkMinMajmin(s, 0.5)).toMatchObject({ ok: true });
+    expect(checkMinMajmin(s, 0.7)).toMatchObject({ ok: false, message: expect.stringContaining('FAIL') });
+  });
+
+  it('renders the Markdown summary', () => {
+    const s = summarize(results);
+    const md = renderMarkdown(s, results, {
+      title: 'Chord benchmark — test',
+      datasetLine: 'Test set, CC-BY-4.0',
+      analyserLine: 'ANALYSIS_VERSION 2',
+      primaryReference: 'test chords',
+      wallSeconds: 75,
+      downloadSeconds: 10,
+      jobs: 4,
+      gate: checkMinMajmin(s, null),
+      warnings: ['one warning'],
+    });
+    expect(md).toContain('## Chord benchmark — test');
+    expect(md).toContain('| ≥ 80% | 2 / 4 | **50.0%** |');
+    expect(md).toContain('| ≥ 50% | 3 / 4 | **75.0%** |');
+    expect(md).toContain('**1 failed**');
+    expect(md).toContain('`broken`: ffmpeg failed');
+    expect(md).toContain('majmin against leadsheet: 85.0%');
+    expect(md).toContain('Runtime: 1m15s total');
+    expect(md).toContain('one warning');
+  });
+});
+
+describe('benchmark: Zenodo records and dataset layout', () => {
+  it('parses the legacy record layout', () => {
+    const rec = parseZenodoRecord(recordFixture);
+    expect(rec).toMatchObject({ id: '3371780', title: 'GuitarSet', version: '1.1.0', doi: '10.5281/zenodo.3371780', licenses: ['cc-by-4.0'] });
+    expect(rec.creators).toEqual(['Xi, Qingyang', 'Bittner, Rachel']);
+    expect(rec.files.map((f) => f.key)).toEqual(['annotation.zip', 'audio_hex-pickup_debleeded.zip', 'audio_mono-mic.zip', 'audio_mono-pickup_mix.zip']);
+    expect(rec.files[0]).toEqual({
+      key: 'annotation.zip',
+      size: 39000000,
+      md5: 'fedcba9876543210fedcba9876543210',
+      url: 'https://zenodo.org/api/records/3371780/files/annotation.zip/content',
+    });
+    expect(assertLicense(rec, ['cc-by-4.0'])).toBe('cc-by-4.0');
+    expect(rec.declaredFileCount).toBeNull();
+    expect(recordFingerprint(rec)).toBe(recordFingerprint(parseZenodoRecord(JSON.parse(JSON.stringify(recordFixture)))));
+  });
+
+  it('parses the InvenioRDM layout and builds missing download links', () => {
+    const rec = parseZenodoRecord(
+      {
+        id: '5794629',
+        pids: { doi: { identifier: '10.5281/zenodo.5794629' } },
+        metadata: { title: 'AAM', rights: [{ id: 'CC-BY-4.0', title: { en: 'Creative Commons Attribution 4.0 International' } }], creators: [{ person_or_org: { name: 'Ostermann, Fabian' } }] },
+        files: { count: 2, entries: { 'a b.zip': { key: 'a b.zip', size: 10, checksum: 'md5:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA' } } },
+      },
+      'http://localhost:9/api/',
+    );
+    expect(rec).toMatchObject({ id: '5794629', doi: '10.5281/zenodo.5794629', licenses: ['cc-by-4.0'], creators: ['Ostermann, Fabian'] });
+    expect(rec.licenseTitles).toEqual(['Creative Commons Attribution 4.0 International']);
+    expect(rec.declaredFileCount).toBe(2); // truncated inline list: run.mjs then asks the files endpoint
+    expect(rec.files).toEqual([{ key: 'a b.zip', size: 10, md5: 'a'.repeat(32), url: 'http://localhost:9/api/records/5794629/files/a%20b.zip/content' }]);
+  });
+
+  it('refuses records without an allowed licence and explains why', () => {
+    const rec = parseZenodoRecord({ ...recordFixture, metadata: { ...recordFixture.metadata, license: { id: 'cc-by-nc-4.0' } } });
+    expect(() => assertLicense(rec, ['cc-by-4.0'])).toThrow(/licence is \[cc-by-nc-4\.0\].*only uses \[cc-by-4\.0\]/);
+    expect(() => parseZenodoRecord({ hits: [] })).toThrow(/top-level keys: hits/);
+  });
+
+  it('finds the GuitarSet archives, or lists what the record holds', () => {
+    const rec = parseZenodoRecord(recordFixture);
+    expect(pickGuitarSetArchives(rec.files, 'mic', rec.id)).toMatchObject({ annotations: { key: 'annotation.zip' }, audio: { key: 'audio_mono-mic.zip' } });
+    expect(pickGuitarSetArchives(rec.files, 'mix', rec.id).audio.key).toBe('audio_mono-pickup_mix.zip');
+    const noAnn = rec.files.filter((f) => f.key !== 'annotation.zip');
+    expect(() => pickGuitarSetArchives(noAnn, 'mic', rec.id)).toThrow(/GuitarSet annotations: no file matching.*Files found:\n {2}- audio_hex-pickup_debleeded\.zip/s);
+  });
+
+  it('pairs GuitarSet comping takes with their audio', () => {
+    const pairs = matchGuitarSet(
+      ['annotation/00_BN1-129-Eb_comp.jams', 'annotation/00_BN1-129-Eb_solo.jams', 'annotation/05_SS3-98-C_comp.jams', '__MACOSX/annotation/._00_BN1-129-Eb_comp.jams'],
+      ['audio_mono-mic/00_BN1-129-Eb_comp_mic.wav', 'audio_mono-mic/00_BN1-129-Eb_solo_mic.wav', 'audio_mono-mic/05_SS3-98-C_comp_mic.wav'],
+    );
+    expect(pairs).toEqual([
+      { id: '00_BN1-129-Eb_comp', annotation: 'annotation/00_BN1-129-Eb_comp.jams', audio: 'audio_mono-mic/00_BN1-129-Eb_comp_mic.wav' },
+      { id: '05_SS3-98-C_comp', annotation: 'annotation/05_SS3-98-C_comp.jams', audio: 'audio_mono-mic/05_SS3-98-C_comp_mic.wav' },
+    ]);
+    expect(() => matchGuitarSet(['a/x.jams'], ['b/y.wav'])).toThrow(/\.jams files \(1\): a\/x\.jams\n {2}audio files \(1\): b\/y\.wav/);
+  });
+
+  it('pairs numbered mixes with chord annotations (AAM-style) and explains failures', () => {
+    expect(trackIdOf('AAM/0001_mix.flac')).toBe('0001');
+    expect(trackIdOf('annotations/0042/chords.arff')).toBe('0042');
+    expect(trackIdOf('readme.txt')).toBeNull();
+    const pairs = matchNumberedTracks([
+      { path: 'mixes/0001_mix.flac', source: 'mix.zip' },
+      { path: 'mixes/0002_mix.flac', source: 'mix.zip' },
+      { path: 'stems/0001_bass.flac', source: 'stems.zip' },
+      { path: 'ann/0001_chords.arff', source: 'ann.zip' },
+      { path: 'ann/0001_beatinfo.arff', source: 'ann.zip' },
+      { path: 'ann/0003_chords.arff', source: 'ann.zip' },
+    ]);
+    expect(pairs).toEqual([{ id: '0001', audio: { path: 'mixes/0001_mix.flac', source: 'mix.zip' }, annotation: { path: 'ann/0001_chords.arff', source: 'ann.zip' } }]);
+    expect(() => matchNumberedTracks([{ path: 'x/0001.flac', source: 'a.zip' }, { path: 'x/0002_key.arff', source: 'a.zip' }])).toThrow(
+      /found 1 mix audio files \(1 track ids\) and 0 chord annotation files.*by extension: flac=1, arff=1/s,
+    );
+  });
+
+  it('draws the same seeded subset every time', () => {
+    const ids = Array.from({ length: 50 }, (_, i) => String(i).padStart(4, '0'));
+    const a = seededSample(ids, 10, 7, (x) => x);
+    expect(a).toHaveLength(10);
+    expect(seededSample([...ids].reverse(), 10, 7, (x) => x)).toEqual(a);
+    expect(seededSample(ids, 10, 8, (x) => x)).not.toEqual(a);
+    expect(seededSample(ids, 0, 7, (x) => x)).toEqual(ids);
+    expect([...a].sort()).toEqual(a);
+  });
+});
+
+/** A stored (uncompressed) zip archive, for exercising the reader. */
+function buildZip(files: Array<{ name: string; data: Uint8Array }>, comment = ''): Uint8Array {
+  const enc = new TextEncoder();
+  const parts: Uint8Array[] = [];
+  const central: Uint8Array[] = [];
+  let offset = 0;
+  for (const f of files) {
+    const name = enc.encode(f.name);
+    const crc = crc32(f.data);
+    const local = new Uint8Array(30 + name.length);
+    const lv = new DataView(local.buffer);
+    lv.setUint32(0, 0x04034b50, true);
+    lv.setUint16(4, 20, true);
+    lv.setUint32(14, crc, true);
+    lv.setUint32(18, f.data.length, true);
+    lv.setUint32(22, f.data.length, true);
+    lv.setUint16(26, name.length, true);
+    local.set(name, 30);
+    const cd = new Uint8Array(46 + name.length);
+    const cv = new DataView(cd.buffer);
+    cv.setUint32(0, 0x02014b50, true);
+    cv.setUint32(16, crc, true);
+    cv.setUint32(20, f.data.length, true);
+    cv.setUint32(24, f.data.length, true);
+    cv.setUint16(28, name.length, true);
+    cv.setUint32(42, offset, true);
+    cd.set(name, 46);
+    parts.push(local, f.data);
+    central.push(cd);
+    offset += local.length + f.data.length;
+  }
+  const cdSize = central.reduce((n, c) => n + c.length, 0);
+  const c = enc.encode(comment);
+  const eocd = new Uint8Array(22 + c.length);
+  const ev = new DataView(eocd.buffer);
+  ev.setUint32(0, 0x06054b50, true);
+  ev.setUint16(8, files.length, true);
+  ev.setUint16(10, files.length, true);
+  ev.setUint32(12, cdSize, true);
+  ev.setUint32(16, offset, true);
+  ev.setUint16(20, c.length, true);
+  eocd.set(c, 22);
+  const all = [...parts, ...central, eocd];
+  const out = new Uint8Array(all.reduce((n, p) => n + p.length, 0));
+  let o = 0;
+  for (const p of all) {
+    out.set(p, o);
+    o += p.length;
+  }
+  return out;
+}
+
+describe('benchmark: zip reader', () => {
+  const enc = new TextEncoder();
+  const files = [
+    { name: 'annotation/00_BN1-129-Eb_comp.jams', data: enc.encode(jamsText) },
+    { name: 'annotation/', data: new Uint8Array(0) },
+    { name: 'audio/00_BN1-129-Eb_comp_mic.wav', data: Uint8Array.from({ length: 5000 }, (_, i) => (i * 31) & 0xff) },
+  ];
+  const zip = buildZip(files, 'archive comment');
+  const reads: Array<[number, number]> = [];
+  const read = async (s: number, e: number) => {
+    reads.push([s, e]);
+    return zip.slice(s, e);
+  };
+  const noInflate = () => {
+    throw new Error('not deflated');
+  };
+
+  it('computes CRC-32', () => {
+    expect(crc32(enc.encode('123456789'))).toBe(0xcbf43926);
+  });
+
+  it('lists members and extracts them with verified CRCs', async () => {
+    const entries = await listZip(read, zip.length);
+    expect(entries.map((e) => e.name)).toEqual(files.map((f) => f.name));
+    const got = new Map<string, Uint8Array>();
+    await extractEntries(read, zip.length, [entries[2], entries[0]], noInflate, (e, d) => {
+      got.set(e.name, d);
+    });
+    expect(new TextDecoder().decode(got.get(files[0].name))).toBe(jamsText);
+    expect(got.get(files[2].name)).toEqual(files[2].data);
+  });
+
+  it('detects corrupt data', async () => {
+    const entries = await listZip(read, zip.length);
+    const bad: ZipEntry = { ...entries[2], crc32: (entries[2].crc32 ^ 1) >>> 0 };
+    await expect(extractEntries(read, zip.length, [bad], noInflate, () => {})).rejects.toThrow(/CRC-32 mismatch/);
+    await expect(listZip(async (s, e) => new Uint8Array(e - s), 100)).rejects.toThrow(/end-of-central-directory record not found/);
+  });
+
+  it('groups nearby members into one range read', () => {
+    const e = (off: number, size: number): ZipEntry => ({ name: String(off), method: 0, flags: 0, crc32: 0, compressedSize: size, size, localHeaderOffset: off, headerHint: 10 });
+    const groups = planRanges([e(0, 100), e(2000, 100), e(10_000_000, 100)], 20_000_000, 1 << 20);
+    expect(groups.map((g) => g.entries.length)).toEqual([2, 1]);
+    expect(groups[0].start).toBe(0);
+  });
+});

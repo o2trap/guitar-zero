@@ -12,6 +12,7 @@ import { useSettings } from '../../ui/SettingsContext';
 import { colorFor, diagramFor } from '../play/gameBridge';
 import { ChordPicker } from './ChordPicker';
 import { canRedo, canUndo, editorReducer, initEditor, type EditorAction, type EditorState } from './editorModel';
+import { describeOutcome } from '../../sheet/audioAlign';
 import { SheetPaste } from './SheetPaste';
 import { Timeline, formatClock } from './Timeline';
 import { useAudioPreview } from './useAudioPreview';
@@ -77,6 +78,7 @@ export function ChordEditor({
   const [confirm, setConfirm] = useState<'leave' | 'save' | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [recent, setRecent] = useState<ChordLabel[]>([]);
   const preview = useAudioPreview(song, duration, settings.musicVolume);
   const modal = picker !== null || sheetOpen || confirm !== null || saving;
@@ -340,6 +342,11 @@ export function ChordEditor({
       </div>
 
       {error && <p className="gz-warn">{error}</p>}
+      {notice && !error && (
+        <p className="gz-small gz-muted gz-ed__notice" role="status">
+          {notice}
+        </p>
+      )}
 
       <div className="gz-ed__footer">
         <button type="button" className="gz-chip" tabIndex={-1} onClick={() => setSheetOpen(true)}>
@@ -368,8 +375,9 @@ export function ChordEditor({
               song={{ ...song, chart: { ...song.chart, chords } }}
               colorBlind={colorBlind}
               onCancel={() => setSheetOpen(false)}
-              onUse={(c) => {
+              onUse={(c, _sheet, outcome) => {
                 act({ type: 'replace', chords: toTrack(c, duration), origin: 'sheet' }, null);
+                setNotice(describeOutcome(outcome));
                 setSheetOpen(false);
               }}
             />

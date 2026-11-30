@@ -1,0 +1,196 @@
+# Chord-recognition benchmark (real audio)
+
+`scripts/eval-chords.mjs` measures the analyser on synthetic songs whose chords we know exactly.
+That is good for catching regressions, but it says little about real recordings. This benchmark
+runs the same analyser (`src/analysis/essentiaAnalyzer.ts`, default engine, the code the app uses)
+on two open, annotated datasets and reports how often its chords match the human annotations.
+
+It runs in GitHub Actions (`.github/workflows/benchmark.yml`). It only reports: accuracy never fails
+the build unless you set a threshold yourself (see [Gate](#gate)).
+
+## What is measured
+
+For each song: decode with ffmpeg to 44.1 kHz mono WAV, run `analyzeRaw`, turn the chord events
+into segments and compare them with the reference annotation using **WCSR** (weighted chord symbol
+recall): the share of annotated time on which the estimate is right. This is the standard MIREX
+metric, implemented in `src/analysis/evalMetrics.ts` (10 ms sampling, bass notes ignored).
+
+| Metric | Correct when |
+|---|---|
+| **root** | same root note (or both "no chord") |
+| **majmin** | same root and same major/minor triad. 7, maj7, 9… count as major, m7, m9… as minor. dim, aug and sus reference time is left out of the score. |
+| **sevenths** | same root and same class out of {maj, min, 7, maj7, m7}. dim, aug, sus and hdim are left out. |
+
+The **headline figure is majmin**. It is the figure published results usually quote, and it is
+what a player mostly notices (a G7 shown as G is fine; G shown as Gm is not).
+
+Per dataset the report gives:
+
+- **Songs accurate**: the share of songs whose own majmin WCSR is at least 80 %, 70 % and 50 %.
+  This answers "on how many songs would the chart be right?"
+- **Duration-weighted WCSR**: total correct time divided by total scored time (MIREX style; long
+  songs count more). **Mean** and **median per song** count every song the same.
+- **Game-vocabulary majmin**: the same comparison after the reference is reduced the way a pasted
+  chord sheet is (`src/sheet/chordToken.ts`: dim → m, sus → major, hdim7 → m7, 9 → 7…), so no
+  reference time is left out. This is closer to what the game shows.
+- The **10 worst songs**, errors, warnings, runtime (and analysis seconds per minute of audio).
+
+Reference labels are mapped by `scripts/benchmark/harte.ts`. It rewrites Harte syntax (`C:min7/b3`,
+`Bb:(1,3,5)`) as a chord symbol and passes it to `toVocabLabel` from chordToken.ts, so the
+benchmark reduces chords by the same rules as the chord-sheet feature.
+
+## Datasets
+
+Both are fetched from Zenodo when the benchmark runs. They are **used only by the CI benchmark and
+are never committed, bundled or shipped**. The script reads each record's licence from the Zenodo
+API every time and refuses to run unless it is CC BY 4.0. The report prints the licence, creators
+and DOI under every result.
+
+### GuitarSet
+
+- Zenodo record [3371780](https://zenodo.org/records/3371780), **CC BY 4.0**.
+- Q. Xi, R. M. Bittner, J. Pauwels, X. Ye, J. P. Bello, "GuitarSet: A Dataset for Guitar
+  Transcription", *ISMIR 2018*.
+- Acoustic guitar played by 6 guitarists over 30 lead sheets (Bossa Nova, Funk, Jazz, Rock,
+  Singer-Songwriter, at two tempi). Each sheet was recorded twice, as comping and as a solo.
+- **Used:** the 180 **comping** takes (`*_comp`), all of them by default, from the **mono
+  microphone** recording (`audio_mono-mic.zip`; `--gs-audio mix` uses the pickup mix instead).
+  Chords come from `annotation.zip` (JAMS, namespace `chord`).
+- Each JAMS file has two chord annotations: the chords written on the **lead sheet** the player
+  was given, and the **performed** chords inferred from what was actually played. **The primary
+  reference is the performed chords** (`--gs-chords leadsheet` switches). The lead-sheet score is
+  always reported as well, as "majmin against leadsheet". The two are told apart by their
+  annotation metadata when that says which is which. Otherwise we go by position, following
+  GuitarSet's convention (first = lead sheet, second = performed). The log shows which rule was
+  used and both annotations of the first file.
+- Caveats: the excerpts are short (about 30 s) and played on solo guitar, and the jazz and bossa
+  nova takes are full of 7th and extended chords.
+
+### AAM — Artificial Audio Multitracks
+
+- Zenodo record [5794629](https://zenodo.org/records/5794629), **CC BY 4.0**.
+- F. Ostermann, I. Vatolkin, M. Ebeling, "AAM: a dataset of Artificial Audio Multitracks for
+  diverse music information retrieval tasks", *EURASIP Journal on Audio, Speech, and Music
+  Processing*, 2023.
+- 3,000 full-band tracks rendered from generated scores, with chord annotations.
+- **Used:** a fixed subset of **100 mixes**, drawn with seed 1 from all tracks that have both a mix
+  and a chord annotation. The same seed gives the same subset on every machine.
+- Layout handling is heuristic, because the archives are large and we do not hard-code their
+  structure. The script lists every archive (big zips are read in place with HTTP Range requests,
+  not downloaded), finds the full mix by its name (`*mix*` audio) and the chord file by its name
+  (`*chord*` with a text extension). It pairs the two by track number. Chord files may be ARFF, `.lab`,
+  CSV/TSV or JAMS. ARFF columns are found by name (start/onset/time, end/offset or duration,
+  chord/label, or root + type).
+- Caveats: the music is synthetic, so the results don't carry over to commercial recordings one-to-one.
+
+## Running it
+
+### In GitHub Actions
+
+The workflow runs:
+
+- on **pull requests** that touch `src/analysis/**`, `scripts/benchmark/**` or the workflow;
+- **weekly** (Mondays 03:23 UTC);
+- **by hand**: Actions → *Chord benchmark* → *Run workflow*. Inputs: dataset (all / guitarset /
+  aam), limit (songs per dataset; empty = default, 0 = all), seed, and `min_majmin`.
+
+Each dataset runs as its own job. The results appear on the run's **Summary** page, and each job
+uploads an artifact `chord-benchmark-<dataset>` containing:
+
+- `<dataset>.json`: everything (options, record, per-song scores, timings, warnings);
+- `<dataset>.md`: the summary;
+- `<dataset>-labs/`: for every song `<id>.ref-<name>.lab` (reference), `<id>.ref-vocab.lab`
+  (reference in the game vocabulary) and `<id>.est.lab` (what the analyser found).
+
+Datasets are cached with `actions/cache` under a key built from the Zenodo record id, a hash of its
+file list (names, sizes, md5) and the subset options. A first run downloads data from Zenodo. Later
+runs only fetch the record JSON. The cache holds only the files used (extracted members and small
+archives), not the multi-GB archives.
+
+### Locally
+
+Requirements: Node 22, `npm ci`, ffmpeg on `PATH`. `unzip` is not needed; `tar` only if a record
+uses tar archives.
+
+```sh
+node scripts/benchmark/run.mjs --dataset guitarset              # all 180 comping takes
+node scripts/benchmark/run.mjs --dataset aam --limit 20         # a seeded 20-song subset
+node scripts/benchmark/run.mjs --dataset aam --cache-dir /data/bench --jobs 8
+node scripts/benchmark/run.mjs --help
+```
+
+| Option | Env | Default | |
+|---|---|---|---|
+| `--dataset` | `BENCH_DATASET` | (required) | `guitarset` or `aam` |
+| `--limit N` | `BENCH_LIMIT` | 0 (all) / 100 | songs; 0 = all |
+| `--seed N` | `BENCH_SEED` | 1 | subset seed |
+| `--jobs N` | `BENCH_JOBS` | min(4, CPUs) | parallel analysis workers |
+| `--cache-dir` | `BENCH_CACHE_DIR` | `~/.cache/guitar-zero-bench` | |
+| `--out` | `BENCH_OUT` | `bench-results/` | git-ignored |
+| `--gs-audio mic\|mix` | | mic | GuitarSet audio |
+| `--gs-chords performed\|leadsheet` | | performed | GuitarSet primary reference |
+| `--offline` | | | cache only, no network |
+| `--prepare-only` | | | fetch + write .lab files, skip analysis |
+| `--keep-wav` | | | keep decoded WAVs in `<cache>/<dataset>/wav/` |
+| `--plan` | | | print the cache key (CI) |
+| `--verbose` | | | all metrics per song |
+| | `BENCH_MIN_MAJMIN` | | see [Gate](#gate) |
+| | `BENCH_ZENODO_API` | `https://zenodo.org/api` | mirror / local test server |
+| | `BENCH_MIN_REQUEST_INTERVAL_MS` | 1000 | spacing between Zenodo requests |
+| | `BENCH_KEEP_ARCHIVE_MAX_MB` | 256 | archives up to this size are kept in the cache |
+| | `BENCH_FULL_DOWNLOAD_MAX_MB` | 2048 | larger zips are only read with Range requests |
+| | `BENCH_SONG_TIMEOUT_S` | 900 | per-song analysis timeout |
+
+To dig into one song, rerun with `--keep-wav` and pass the WAV and a reference `.lab` file to the
+synthetic-suite tool, which prints the detected chords:
+
+```sh
+node scripts/eval-chords.mjs --verbose --configs new \
+  ~/.cache/guitar-zero-bench/guitarset/wav/00_BN1-129-Eb_comp.wav \
+  bench-results/guitarset-labs/00_BN1-129-Eb_comp.ref-performed.lab
+```
+
+### Gate
+
+Leave `BENCH_MIN_MAJMIN` unset and the job only reports. Set it (workflow input `min_majmin`,
+repository variable `BENCH_MIN_MAJMIN`, or the env var locally) to `0.6`, `60` or `60%`, and the
+job fails when a dataset's duration-weighted majmin WCSR is below that value. Errors always fail
+the job: download, checksum, a dataset layout the script doesn't recognise, unreadable
+annotations, ffmpeg or analyser failures, or a worker crash or timeout.
+
+### When the CI log shows a failure
+
+The script tries to fail with enough context to fix it from the log alone:
+
+- The **record's files** (name, size, md5) are listed in a collapsible group at the start.
+- **Layout not recognised**: the error lists the files it found: counts per extension and per
+  archive, names containing "chord" and "mix", and the first entries. For GuitarSet the
+  expected names are in `scripts/benchmark/layout.ts` (`pickGuitarSetArchives`,
+  `matchGuitarSet`). For AAM, adjust `matchNumberedTracks` / `trackIdOf`.
+- **Annotations unreadable**: the error shows the ARFF attributes and first row, or the first lines
+  of the file. Also printed: the first parsed annotation, how much annotated time could not be
+  read, and examples of unreadable labels (parsers: `scripts/benchmark/annotations.ts`).
+- **Annotation vs audio length**: per-song warnings, and an error when more than half the songs
+  disagree, which usually means wrong time units or wrong file pairing.
+- **Downloads** are retried (with backoff, honouring `Retry-After` on HTTP 429), and md5- and
+  size-checked. Zip members are CRC-32 checked. If Zenodo stops honouring Range requests, the
+  script falls back to a full download when the archive is under `BENCH_FULL_DOWNLOAD_MAX_MB`.
+- **Licence changed**: the run stops and prints the licence it found.
+
+## Reading the results honestly
+
+- **State-of-the-art systems score roughly 80–85 % majmin WCSR** on the standard pop datasets
+  (Isophonics/Beatles, Billboard, RWC), and high 80s at best on the most studied ones, after
+  years of tuning on those very datasets. Human annotators disagree with each other on a
+  noticeable share of the time, too: chords are partly a judgement call (passing chords, implied
+  harmony, inversions, how long a chord "lasts").
+- So **"95 % of songs perfect" is not something any audio-only system achieves.** A realistic
+  aim for audio-only analysis is a high share of songs at or above 70–80 % majmin, with
+  mistakes clustering in fast changes, ambiguous passages and dense mixes.
+- The way to near-perfect charts is the **chord-sheet alignment** feature (`src/sheet/`): the
+  player pastes a chord sheet and the analyser only has to place known chords in time, which is a
+  much easier problem than recognising them from scratch. This benchmark measures the from-scratch
+  case, so it is the lower bound on chart quality.
+- The two datasets are small and particular (solo guitar excerpts; synthetic full-band music).
+  Treat changes of a point or two as noise unless they repeat. Use the per-song `.lab` files to
+  see *why* a song scores badly before tuning anything.

@@ -1,22 +1,24 @@
 /**
- * Aligning a parsed chord sheet to a song's audio timeline.
+ * Aligning a parsed chord sheet to a song's timeline WITHOUT its audio (fallback).
  *
- * `SheetAligner` is the interface the real (audio-based) aligner will implement later.
- * `naiveAlign` is TEMPORARY: it ignores the audio and only maps the sheet's chord order onto the
- * existing automatic chord boundaries, so the paste → editor flow works end to end. The editor
- * then opens with its result so the player can fix the timing by hand.
+ * The real aligner listens to the recording: hmmAlign.ts (HMM over the analysis' per-beat chord
+ * scores), driven by audioAlign.ts. `naiveAlign` is what's left when there is no audio to listen
+ * to (YouTube songs, songs saved chart-only, browsers that can't run the analysis): it maps the
+ * sheet's chord order onto the existing automatic chord boundaries. The editor then opens with the
+ * result so the player can fix the timing by hand.
  */
 import { beatGrid, toTrack, NO_CHORD, nearestBeatIndex } from '../chart/track';
 import type { Chart, ChordEvent, ChordLabel } from '../types';
 import type { ParsedSheet } from './parseSheet';
 
+/** An aligner that only sees the chart (no audio). */
 export interface SheetAligner {
   /** Timed chords for the whole song (contiguous, covering [0, chart.duration]). */
   align(sheet: ParsedSheet, chart: Chart): Promise<ChordEvent[]>;
 }
 
 /**
- * TEMPORARY aligner (to be replaced by an audio-based one).
+ * Fallback aligner (no audio).
  *
  * Works on the beat grid between the first and last automatically detected chord ("the music"):
  * the sheet's n chords get n consecutive beat ranges, in order, each at least one beat long.
@@ -121,10 +123,7 @@ function chooseBoundaries(n: number, K: number, isAuto: Set<number>): number[] {
   return out;
 }
 
-/** TEMPORARY aligner, see `naiveAlignChords`. */
+/** Fallback aligner (no audio), see `naiveAlignChords`. The UI uses audioAlign.ts, which falls back to this. */
 export const naiveAlign: SheetAligner = {
   align: (sheet, chart) => Promise.resolve(naiveAlignChords(sheet.sequence, chart)),
 };
-
-/** The aligner the UI uses. Swap this for the audio-based aligner when it lands. */
-export const defaultAligner: SheetAligner = naiveAlign;
