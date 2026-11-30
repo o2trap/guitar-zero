@@ -10,6 +10,9 @@ import { InputMatcher, type MatchResult } from '../../game/inputMatcher';
 import { ScoreKeeper, type RegisterResult } from '../../game/scoring';
 import type { Chart, ChordEvent, Difficulty, Judgement, LevelChart, ScoreSummary, StrumNote } from '../../types';
 import type { DiagramData } from '../../ui/ChordDiagram';
+import { changeResult, type ChangeResult } from './timing';
+
+export type { ChangeResult };
 
 export { SongClock, Highway3D, isWebGLAvailable };
 
@@ -41,8 +44,12 @@ export function diagramFor(chord: string): DiagramData | null {
 export interface Judged {
   index: number;
   judgement: Judgement;
+  /** Set when the strum was the first of a new chord. */
+  change?: ChangeResult;
   result: RegisterResult;
 }
+
+
 
 /**
  * Scoring + input matching for one run of a level. The scored targets are the
@@ -59,8 +66,15 @@ export class GameSession {
     this.matcher = new InputMatcher(this.strums, this.keeper.windows);
   }
 
-  private register(m: MatchResult): Judged {
-    return { index: m.index, judgement: m.judgement, result: this.keeper.register(m.judgement) };
+  private register(m: MatchResult<StrumNote>, chordOk?: boolean): Judged {
+    const isChange = !!m.event?.isChange;
+    return {
+      index: m.index,
+      judgement: m.judgement,
+      change: changeResult(isChange, m.judgement, chordOk),
+      // ASSUMED: ScoreKeeper.register(j, { isChange, chordOk }) tracks the chord-change score.
+      result: this.keeper.register(m.judgement, { isChange, chordOk }),
+    };
   }
 
   /** Strum at song time `t` (latency already applied). Null = ghost strum. */

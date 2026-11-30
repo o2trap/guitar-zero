@@ -6,7 +6,7 @@
 import { sfx } from '../../audio/sfx';
 import type { Judgement, LevelChart, ScoreSummary } from '../../types';
 import { pulseFromPhase } from '../../ui/beat';
-import { GameSession, Highway3D, SongClock, type Judged } from './gameBridge';
+import { GameSession, Highway3D, SongClock, type ChangeResult, type Judged } from './gameBridge';
 import {
   applyLatency,
   beatPhaseAt,
@@ -30,6 +30,8 @@ export interface HudState {
   zeroActive: boolean;
   current: string | null;
   next: string | null;
+  /** The next chord change is about one beat away (diagram pulses). */
+  changeSoon: boolean;
 }
 
 export interface PracticeState {
@@ -42,7 +44,7 @@ export interface PracticeState {
 export interface EngineCallbacks {
   onState(s: EngineState): void;
   onHud(h: HudState): void;
-  onJudgement(j: Judgement, combo: number): void;
+  onJudgement(j: Judgement, combo: number, change?: ChangeResult): void;
   onCountdown(d: 3 | 2 | 1 | 0 | null): void;
   onPractice(p: PracticeState): void;
   onFinish(summary: ScoreSummary, practice: boolean): void;
@@ -54,6 +56,7 @@ export interface EngineOptions {
   /** Pre-built level: `chords` drive the diagrams, `strums` are scored. */
   level: LevelChart;
   beats: number[];
+  bpm: number;
   duration: number;
   canvas: HTMLCanvasElement | null;
   root: HTMLElement;
@@ -86,12 +89,15 @@ export class PlayEngine {
   private loop: LoopRegion = { a: null, b: null, on: false };
   private practice = false;
   private latencyMs: number;
+  /** Song seconds per beat (for the "change coming" cue). */
+  private readonly beatPeriod: number;
   readonly webgl: boolean;
 
   constructor(o: EngineOptions) {
     this.o = o;
     this.latencyMs = o.latencyOffsetMs;
     this.times = o.level.chords.map((e) => e.time);
+    this.beatPeriod = o.bpm > 0 && Number.isFinite(o.bpm) ? 60 / o.bpm : 0.5;
     this.clock = new SongClock(o.ctx);
     this.session = new GameSession(o.level);
     this.gain = o.ctx.createGain();
@@ -198,7 +204,7 @@ export class PlayEngine {
 
     const w = chordWindowAt(this.o.level.chords, this.times, t);
     root.setProperty('--approach', w.next ? Math.max(0, Math.min(1, 1 - w.nextIn / 2)).toFixed(3) : '0');
-    this.pushHud(w.current?.chord ?? null, w.next?.chord ?? null);
+    this.pushHud(w.current?.chord ?? null, w.next?.chord ?? null, w.next !== null && w.nextIn <= this.beatPeriod && w.nextIn > 0);
   };
 
   private setCountdown(d: 3 | 2 | 1 | 0 | null): void {
@@ -208,7 +214,7 @@ export class PlayEngine {
     this.o.callbacks.onCountdown(d);
   }
 
-  private pushHud(current: string | null, next: string | null): void {
+  private pushHud(current: string | null, next: string | null, changeSoon: boolean): void {
     const k = this.session.keeper;
     const h: HudState = {
       score: k.score,
@@ -219,6 +225,7 @@ export class PlayEngine {
       zeroActive: k.isZeroActive,
       current,
       next,
+      changeSoon,
     };
     const p = this.hud;
     if (
@@ -230,7 +237,8 @@ export class PlayEngine {
       p.zeroMeter === h.zeroMeter &&
       p.zeroActive === h.zeroActive &&
       p.current === h.current &&
-      p.next === h.next
+      p.next === h.next &&
+      p.changeSoon === h.changeSoon
     )
       return;
     this.hud = h;
@@ -249,7 +257,7 @@ export class PlayEngine {
     else sfx.play('miss', 0.5);
     if (result.multiplierUp) sfx.play('combo', 0.6);
     if (judgement !== 'miss' && isComboMilestone(result.combo)) hw?.shake(result.combo >= 50 ? 0.6 : 0.35);
-    this.o.callbacks.onJudgement(judgement, result.combo);
+    this.o.callbacks.onJudgement(judgement, result.combo, j.change);
   }
 
   /** Player strummed. `eventTimeStamp` = DOM event.timeStamp, used to back-date the input. */

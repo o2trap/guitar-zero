@@ -1,5 +1,5 @@
 /** Pure timing helpers for the play screen (all times in song seconds). */
-import type { ChordEvent } from '../../types';
+import type { ChordEvent, Judgement } from '../../types';
 
 /** Index of the last element of sorted `xs` that is <= t, or -1. */
 export function lastIndexAtOrBefore(xs: ArrayLike<number>, t: number): number {
@@ -99,4 +99,14 @@ export const MIN_LOOP = 0.5;
 export function stepSpeed(speed: number, delta: -1 | 1): number {
   const v = Math.round((speed + delta * 0.05) * 100) / 100;
   return Math.min(1, Math.max(0.5, v));
+}
+
+/** Outcome of a chord-change strum (`StrumNote.isChange`). */
+export type ChangeResult = 'clean' | 'wrong' | 'missed';
+
+/** Stage 1 has no mic: `chordOk` is undefined and changes are judged on timing only. */
+export function changeResult(isChange: boolean, j: Judgement, chordOk?: boolean): ChangeResult | undefined {
+  if (!isChange) return undefined;
+  if (j === 'miss') return 'missed';
+  return chordOk === false ? 'wrong' : 'clean';
 }

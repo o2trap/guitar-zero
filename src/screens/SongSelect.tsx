@@ -2,12 +2,11 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { ACCEPTED_TYPES } from '../audio/decode';
 import { sfx } from '../audio/sfx';
 import { deleteSong, listSongs } from '../storage/db';
-import type { Difficulty, SongRecord } from '../types';
+import { DIFFICULTIES, type Difficulty, type SongRecord } from '../types';
 import { Dialog } from '../ui/Dialog';
 import { ScreenShell } from '../ui/ScreenShell';
 import { prefersReducedMotion, useSettings } from '../ui/SettingsContext';
 import { useMenuNav } from '../ui/useMenuNav';
-import { DIFFICULTIES, DifficultyPicker } from './DifficultyPicker';
 import { AddSongCard, SongCard } from './SongCard';
 
 /** `accept` attribute value from decode.ts's ACCEPTED_TYPES (string or list). */
@@ -59,8 +58,9 @@ export function SongSelect({
       if (i === songs.length) fileRef.current?.click();
       else onPlay(songs[i], difficulty);
     },
-    onAdjust: (_i, delta) => {
-      const n = DIFFICULTIES.indexOf(difficulty) + delta;
+    onAdjust: (_i, d) => {
+      // Up = easier (levels are listed top-down Beginner → Pro).
+      const n = DIFFICULTIES.indexOf(difficulty) - d;
       if (n >= 0 && n < DIFFICULTIES.length) {
         setDifficulty(DIFFICULTIES[n]);
         sfx.play('click');
@@ -114,17 +114,31 @@ export function SongSelect({
   };
 
   return (
-    <ScreenShell title="Choose a song" onBack={onBack} hint="←→ song · ↑↓ difficulty · Enter play · Del remove · Esc back" className="gz-select">
+    <ScreenShell title="Choose a song" onBack={onBack} hint="←→ song · ↑↓ level · Enter play · Del remove · Esc back" className="gz-select">
       <div className="gz-select__body" onDragOver={(e) => e.preventDefault()} onDrop={onDrop}>
         {error && <p className="gz-warn">{error}</p>}
-        <DifficultyPicker value={difficulty} onChange={setDifficulty} />
         <div className="gz-carousel" ref={trackRef} role="listbox" aria-label="Songs" aria-orientation="horizontal">
           {songs === null ? (
             <p className="gz-muted">Loading your songs…</p>
           ) : (
             <>
               {songs.map((s, i) => (
-                <SongCard key={s.id} song={s} index={i} difficulty={difficulty} navProps={nav.itemProps(i)} onRemove={() => setRemoving(s)} />
+                <SongCard
+                  key={s.id}
+                  song={s}
+                  index={i}
+                  difficulty={difficulty}
+                  navProps={nav.itemProps(i)}
+                  onRemove={() => setRemoving(s)}
+                  onPickLevel={(d) => {
+                    if (d === difficulty && nav.index === i) onPlay(s, d);
+                    else {
+                      setDifficulty(d);
+                      nav.setIndex(i);
+                      sfx.play('click');
+                    }
+                  }}
+                />
               ))}
               <AddSongCard index={songs.length} navProps={nav.itemProps(songs.length)} />
             </>

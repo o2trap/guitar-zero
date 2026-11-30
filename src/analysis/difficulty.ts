@@ -296,8 +296,8 @@ function absorbRare(events: ChordEvent[]): ChordEvent[] {
 }
 
 function choose(prev: ChordEvent | null, next: ChordEvent | null, main: Set<ChordLabel>): ChordEvent | null {
-  const ok = (e: ChordEvent | null): e is ChordEvent => !!e && e.chord !== NO_CHORD && main.has(e.chord);
-  if (ok(prev) && ok(next)) return next.duration > prev.duration ? next : prev;
+  const ok = (e: ChordEvent | null): boolean => !!e && e.chord !== NO_CHORD && main.has(e.chord);
+  if (prev && next && ok(prev) && ok(next)) return next.duration > prev.duration ? next : prev;
   if (ok(prev)) return prev;
   if (ok(next)) return next;
   // Only silence (or other rare chords, handled on later iterations) next to it: fall back to

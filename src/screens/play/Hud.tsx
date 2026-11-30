@@ -4,7 +4,7 @@ import { formatScore } from '../../ui/format';
 import type { HudState } from './engine';
 import { colorFor, diagramFor } from './gameBridge';
 
-const ChordCards = memo(function ChordCards({ current, next, colorBlind }: { current: string | null; next: string | null; colorBlind: boolean }) {
+const ChordCards = memo(function ChordCards({ current, next, colorBlind, changeSoon }: { current: string | null; next: string | null; colorBlind: boolean; changeSoon: boolean }) {
   return (
     <div className="gz-hud__chords">
       {current ? (
@@ -16,7 +16,7 @@ const ChordCards = memo(function ChordCards({ current, next, colorBlind }: { cur
         </div>
       )}
       {next && (
-        <div className="gz-hud__next">
+        <div className={`gz-hud__next ${changeSoon ? 'is-soon' : ''}`}>
           <ChordDiagram label="Next" size="sm" name={next} data={diagramFor(next)} color={colorFor(next, colorBlind)} />
           <div className="gz-approach" aria-hidden="true">
             <div className="gz-approach__fill" />
@@ -67,7 +67,7 @@ export function Hud({ hud, colorBlind, onZero }: { hud: HudState; colorBlind: bo
         </div>
         <span className="gz-hud__label">Crowd</span>
       </div>
-      <ChordCards current={hud.current} next={hud.next} colorBlind={colorBlind} />
+      <ChordCards current={hud.current} next={hud.next} colorBlind={colorBlind} changeSoon={hud.changeSoon} />
     </div>
   );
 }

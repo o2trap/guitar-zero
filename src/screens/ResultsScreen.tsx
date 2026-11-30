@@ -47,6 +47,7 @@ export function ResultsScreen({
   const { settings } = useSettings();
   const reduced = prefersReducedMotion(settings);
   const score = useCountUp(summary.score, 1400, reduced);
+  const changes = summary.changes;
   const nextLevel = DIFFICULTIES[DIFFICULTIES.indexOf(difficulty) + 1];
   const nudge = nextLevel && (summary.grade === 'S' || summary.grade === 'A') ? nextLevel : undefined;
 
@@ -75,26 +76,54 @@ export function ResultsScreen({
         {newBest && <p className="gz-newbest">New best!</p>}
         {practice && <p className="gz-muted">Practice run — not saved as a best score.</p>}
         <p className="gz-results__score">{formatScore(score)}</p>
-        <dl className="gz-stats">
+        <div className="gz-breakdown">
+          <section className="gz-breakdown__panel">
+            <h2 className="gz-subheading">
+              Strumming <span>{formatPercent(summary.strumAccuracy ?? summary.accuracy)}</span>
+            </h2>
+            <dl className="gz-stats">
+              <div className="gz-stats--perfect">
+                <dt>Perfect</dt>
+                <dd>{summary.perfect}</dd>
+              </div>
+              <div className="gz-stats--good">
+                <dt>Good</dt>
+                <dd>{summary.good}</dd>
+              </div>
+              <div className="gz-stats--miss">
+                <dt>Miss</dt>
+                <dd>{summary.miss}</dd>
+              </div>
+            </dl>
+          </section>
+          <section className="gz-breakdown__panel">
+            <h2 className="gz-subheading">
+              Chord changes <span>{changes ? formatPercent(changes.accuracy) : '—'}</span>
+            </h2>
+            <dl className="gz-stats">
+              <div className="gz-stats--perfect">
+                <dt>Clean</dt>
+                <dd>
+                  {changes?.clean ?? 0}
+                  <small>/{changes?.total ?? 0}</small>
+                </dd>
+              </div>
+              <div className="gz-stats--miss">
+                <dt>Missed</dt>
+                <dd>{changes?.missed ?? 0}</dd>
+              </div>
+            </dl>
+            {changes && !changes.chordChecked && <p className="gz-muted gz-small">Chords not checked yet — mic scoring arrives with the Tutorial.</p>}
+          </section>
+        </div>
+        <dl className="gz-stats gz-stats--overall">
           <div>
-            <dt>Accuracy</dt>
+            <dt>Overall accuracy</dt>
             <dd>{formatPercent(summary.accuracy)}</dd>
           </div>
           <div>
             <dt>Max combo</dt>
             <dd>{summary.maxCombo}</dd>
-          </div>
-          <div className="gz-stats--perfect">
-            <dt>Perfect</dt>
-            <dd>{summary.perfect}</dd>
-          </div>
-          <div className="gz-stats--good">
-            <dt>Good</dt>
-            <dd>{summary.good}</dd>
-          </div>
-          <div className="gz-stats--miss">
-            <dt>Miss</dt>
-            <dd>{summary.miss}</dd>
           </div>
         </dl>
         {nudge && <p className="gz-tip">Nice playing! Ready for {DIFFICULTY_LABELS[nudge]}? More chords and faster strumming.</p>}

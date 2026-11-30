@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { ChordEvent } from '../../types';
 import {
   applyLatency,
+  changeResult,
   beatPhaseAt,
   chordWindowAt,
   countdownDigit,
@@ -89,5 +90,14 @@ describe('practice', () => {
     expect(stepSpeed(1, -1)).toBe(0.95);
     expect(stepSpeed(0.5, -1)).toBe(0.5);
     expect(stepSpeed(0.55, -1)).toBe(0.5);
+  });
+});
+
+describe('changeResult', () => {
+  it('judges chord changes', () => {
+    expect(changeResult(false, 'perfect')).toBeUndefined();
+    expect(changeResult(true, 'good')).toBe('clean');
+    expect(changeResult(true, 'miss')).toBe('missed');
+    expect(changeResult(true, 'perfect', false)).toBe('wrong');
   });
 });

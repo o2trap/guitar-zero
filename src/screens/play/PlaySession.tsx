@@ -1,18 +1,18 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { getAudioContext } from '../../audio/sfx';
-import { DIFFICULTY_LABELS, type Difficulty, type Judgement, type SongRecord } from '../../types';
+import { DIFFICULTY_LABELS, type Difficulty, type SongRecord } from '../../types';
 import { subscribePad } from '../../ui/gamepad';
 import { prefersReducedMotion, useSettings } from '../../ui/SettingsContext';
 import { PlayEngine, type EngineState, type HudState, type PracticeState } from './engine';
 import { isWebGLAvailable, levelFor } from './gameBridge';
 import { Hud } from './Hud';
-import { Countdown, JudgementPop } from './Overlays';
+import { Countdown, JudgementPop, type Pop } from './Overlays';
 import { PauseMenu } from './PauseMenu';
 import type { PlayResult } from './PlayScreen';
 import { PracticeBar } from './PracticeBar';
 import { stepSpeed } from './timing';
 
-const EMPTY_HUD: HudState = { score: 0, combo: 0, multiplier: 1, crowd: 0.5, zeroMeter: 0, zeroActive: false, current: null, next: null };
+const EMPTY_HUD: HudState = { score: 0, combo: 0, multiplier: 1, crowd: 0.5, zeroMeter: 0, zeroActive: false, current: null, next: null, changeSoon: false };
 
 export function PlaySession({
   song,
@@ -36,7 +36,7 @@ export function PlaySession({
   const engineRef = useRef<PlayEngine | null>(null);
   const [state, setState] = useState<EngineState>('countin');
   const [hud, setHud] = useState<HudState>(EMPTY_HUD);
-  const [pop, setPop] = useState<{ j: Judgement; id: number } | null>(null);
+  const [pop, setPop] = useState<Pop | null>(null);
   const [count, setCount] = useState<3 | 2 | 1 | 0 | null>(null);
   const [practice, setPractice] = useState<PracticeState>({ speed: 1, loop: { a: null, b: null, on: false }, practice: false });
   const [showPractice, setShowPractice] = useState(false);
@@ -69,6 +69,7 @@ export function PlaySession({
       buffer,
       level: levelFor(song.chart, difficulty),
       beats: song.chart.beat.beats,
+      bpm: song.chart.beat.bpm,
       duration: Math.min(buffer.duration, song.chart.duration || buffer.duration),
       canvas,
       root,
@@ -80,7 +81,7 @@ export function PlaySession({
       callbacks: {
         onState: setState,
         onHud: setHud,
-        onJudgement: (j) => setPop({ j, id: ++popId }),
+        onJudgement: (j, _combo, change) => setPop({ j, change, id: ++popId }),
         onCountdown: setCount,
         onPractice: setPractice,
         onFinish: (summary, isPractice) => live.current.onFinish({ summary, practice: isPractice }),

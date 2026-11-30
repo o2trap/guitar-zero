@@ -144,7 +144,7 @@ export function absorbShort(events: readonly ChordEvent[], minDuration: number):
       continue;
     }
     const target = pickNeighbour(e, prev, next);
-    if (target === prev) {
+    if (prev && target === prev) {
       prev.duration = end(e) - prev.time;
     } else if (next) {
       next.duration = end(next) - e.time;

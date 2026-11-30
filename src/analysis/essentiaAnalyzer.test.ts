@@ -44,6 +44,19 @@ describe('analyzeSamples (synthetic audio)', () => {
       expect(e.strength).toBeLessThanOrEqual(1);
     }
 
+    // All three levels are filled. (Beginner merges these 1-bar chords: it wants ~2 bars apart.)
+    for (const d of ['beginner', 'advanced', 'pro'] as const) {
+      const lvl = chart.levels[d];
+      expect(lvl.difficulty).toBe(d);
+      expect(lvl.strums.length).toBeGreaterThan(0);
+      expect(lvl.strums[0]).toMatchObject({ chord: lvl.chords[0].chord, isChange: true });
+    }
+    expect(chart.levels.pro.chords.map((e) => e.chord)).toEqual(['C', 'G', 'Am', 'F']);
+    expect(chart.levels.advanced.chords.map((e) => e.chord)).toEqual(['C', 'G', 'Am', 'F']);
+    expect(chart.levels.beginner.chords.length).toBeLessThanOrEqual(2);
+    expect(chart.levels.beginner.strums.length).toBeLessThanOrEqual(chart.levels.advanced.strums.length);
+    expect(chart.levels.advanced.strums.length).toBeLessThanOrEqual(chart.levels.pro.strums.length);
+
     // Progress: overall fraction, monotonic, ends with done = 1.
     expect(progress.length).toBeGreaterThan(3);
     for (let i = 1; i < progress.length; i++) expect(progress[i].progress).toBeGreaterThanOrEqual(progress[i - 1].progress);
@@ -97,6 +110,7 @@ describe('analyzeSamples (synthetic audio)', () => {
 
     const tiny = analyzeSamples(essentia, wasm, new Float32Array(1000), sr);
     expect(tiny.chords).toEqual([]);
+    expect(tiny.levels.pro).toEqual({ difficulty: 'pro', chords: [], strums: [] });
     expect(tiny.beat.confidence).toBe(0);
   });
 });

@@ -1,12 +1,34 @@
 import { useRef } from 'react';
-import type { Difficulty, SongRecord } from '../types';
+import { DIFFICULTIES, DIFFICULTY_LABELS, type Difficulty, type SongRecord } from '../types';
 import { formatScore } from '../ui/format';
 import { Stars } from '../ui/Stars';
 import type { MenuItemProps } from '../ui/useMenuNav';
-import { DIFFICULTIES } from './DifficultyPicker';
+import { formatLevelStats, levelStats } from './levelStats';
 import { SongArt } from './SongArt';
 
 const LONG_PRESS_MS = 550;
+
+function LevelRow({ song, d, on, onPick }: { song: SongRecord; d: Difficulty; on: boolean; onPick: () => void }) {
+  const best = song.best?.[d];
+  const stats = formatLevelStats(levelStats(song.chart.levels?.[d]));
+  return (
+    <button type="button" tabIndex={-1} role="radio" aria-checked={on} className={`gz-level gz-level--${d} ${on ? 'is-on' : ''}`} onClick={onPick}>
+      <span className="gz-level__name">{DIFFICULTY_LABELS[d]}</span>
+      <span className="gz-level__best">
+        {best ? (
+          <>
+            <span className={`gz-grade gz-grade--${best.grade}`}>{best.grade}</span>
+            <Stars count={best.stars} />
+            <span className="gz-level__score">{formatScore(best.score)}</span>
+          </>
+        ) : (
+          <span className="gz-muted">Not played</span>
+        )}
+      </span>
+      <span className="gz-level__stats">{stats}</span>
+    </button>
+  );
+}
 
 export function SongCard({
   song,
@@ -14,12 +36,14 @@ export function SongCard({
   navProps,
   index,
   onRemove,
+  onPickLevel,
 }: {
   song: SongRecord;
   difficulty: Difficulty;
   navProps: MenuItemProps;
   index: number;
   onRemove: () => void;
+  onPickLevel: (d: Difficulty) => void;
 }) {
   const best = song.best?.[difficulty];
   const timer = useRef<number | undefined>(undefined);
@@ -28,11 +52,11 @@ export function SongCard({
 
   const clear = () => window.clearTimeout(timer.current);
   return (
-    <div className="gz-card-wrap" data-index={index}>
+    <div className={`gz-card-wrap ${navProps['data-focused'] ? 'is-focused' : ''}`} data-index={index}>
       <button
         className="gz-card"
         {...navProps}
-        aria-label={`${song.title}${best ? `, best ${best.grade}` : ''}`}
+        aria-label={`${song.title}, ${DIFFICULTY_LABELS[difficulty]}${best ? `, best ${best.grade}` : ''}`}
         aria-keyshortcuts="Delete"
         onPointerDown={() => {
           longPressed.current = false;
@@ -62,27 +86,13 @@ export function SongCard({
         <SongArt id={song.id} title={song.title} art={song.art} />
         <span className="gz-card__title">{song.title}</span>
         {song.artist && <span className="gz-card__artist">{song.artist}</span>}
-        <span className="gz-card__best">
-          {best ? (
-            <>
-              <span className={`gz-grade gz-grade--${best.grade}`}>{best.grade}</span>
-              <span className="gz-card__score">{formatScore(best.score)}</span>
-              <Stars count={best.stars} />
-            </>
-          ) : (
-            <span className="gz-muted">Not played on {difficulty}</span>
-          )}
-        </span>
-        <span className="gz-card__diffs" aria-hidden="true">
-          {DIFFICULTIES.map((d) => (
-            <span key={d} className={`gz-card__diff ${d === difficulty ? 'is-on' : ''}`}>
-              {d[0].toUpperCase()}
-              <b>{song.best?.[d]?.grade ?? '–'}</b>
-            </span>
-          ))}
-        </span>
         {chartOnly && <span className="gz-card__badge">Re-pick file to play</span>}
       </button>
+      <div className="gz-levels" role="radiogroup" aria-label={`Level for ${song.title}`}>
+        {DIFFICULTIES.map((d) => (
+          <LevelRow key={d} song={song} d={d} on={d === difficulty} onPick={() => onPickLevel(d)} />
+        ))}
+      </div>
       <button type="button" className="gz-card__remove" tabIndex={-1} aria-label={`Remove ${song.title}`} onClick={onRemove}>
         ✕
       </button>
