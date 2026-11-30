@@ -1300,7 +1300,7 @@ function makeTrailTexture(): CanvasTexture {
 
 /**
  * Strum marker: a glowing chevron pointing at the player (texture bottom = near
- * side). Change markers get a second chevron and a full-width bar.
+ * side). Change markers get a second, fainter chevron behind the first.
  */
 function makeChevronTexture(change: boolean): CanvasTexture {
   const W = 256;

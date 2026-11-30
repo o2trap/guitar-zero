@@ -1,0 +1,111 @@
+import { useEffect, useState } from 'react';
+import { sfx } from '../audio/sfx';
+import { DIFFICULTIES, DIFFICULTY_LABELS, type Difficulty, type ScoreSummary, type SongRecord } from '../types';
+import { formatPercent, formatScore } from '../ui/format';
+import { ScreenShell } from '../ui/ScreenShell';
+import { prefersReducedMotion, useSettings } from '../ui/SettingsContext';
+import { Stars } from '../ui/Stars';
+import { useMenuNav } from '../ui/useMenuNav';
+
+function useCountUp(target: number, ms: number, skip: boolean): number {
+  const [v, setV] = useState(skip ? target : 0);
+  useEffect(() => {
+    if (skip) {
+      setV(target);
+      return;
+    }
+    const t0 = performance.now();
+    let raf = requestAnimationFrame(function tick(now) {
+      const k = Math.min(1, (now - t0) / ms);
+      setV(target * (1 - Math.pow(1 - k, 3)));
+      if (k < 1) raf = requestAnimationFrame(tick);
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [target, ms, skip]);
+  return v;
+}
+
+export function ResultsScreen({
+  song,
+  difficulty,
+  summary,
+  newBest,
+  practice,
+  onPlayAgain,
+  onTryLevel,
+  onSongSelect,
+}: {
+  song: SongRecord;
+  difficulty: Difficulty;
+  summary: ScoreSummary;
+  newBest: boolean;
+  practice: boolean;
+  onPlayAgain: () => void;
+  onTryLevel: (d: Difficulty) => void;
+  onSongSelect: () => void;
+}) {
+  const { settings } = useSettings();
+  const reduced = prefersReducedMotion(settings);
+  const score = useCountUp(summary.score, 1400, reduced);
+  const nextLevel = DIFFICULTIES[DIFFICULTIES.indexOf(difficulty) + 1];
+  const nudge = nextLevel && (summary.grade === 'S' || summary.grade === 'A') ? nextLevel : undefined;
+
+  const actions = [
+    ...(nudge ? [{ label: `Try ${DIFFICULTY_LABELS[nudge]}`, run: () => onTryLevel(nudge), primary: true }] : []),
+    { label: 'Play again', run: onPlayAgain, primary: !nudge },
+    { label: 'Song select', run: onSongSelect, primary: false },
+  ];
+  const nav = useMenuNav({ count: actions.length, orientation: 'horizontal', onSelect: (i) => actions[i].run(), onBack: onSongSelect });
+
+  useEffect(() => {
+    const id = window.setTimeout(() => sfx.play(summary.grade === 'S' || summary.grade === 'A' ? 'combo' : 'select'), reduced ? 0 : 600);
+    return () => window.clearTimeout(id);
+  }, [summary.grade, reduced]);
+
+  return (
+    <ScreenShell className="gz-results" title={<h1 className="gz-heading">Results</h1>} hint="←→ move · Enter select · Esc song select">
+      <div className="gz-panel gz-results__panel">
+        <p className="gz-results__song">
+          {song.title} <span className={`gz-level-tag gz-level-tag--${difficulty}`}>{DIFFICULTY_LABELS[difficulty]}</span>
+        </p>
+        <div className={`gz-results__grade gz-grade gz-grade--${summary.grade}`} aria-label={`Grade ${summary.grade}`}>
+          {summary.grade}
+        </div>
+        <Stars count={summary.stars} animate={!reduced} className="gz-results__stars" />
+        {newBest && <p className="gz-newbest">New best!</p>}
+        {practice && <p className="gz-muted">Practice run — not saved as a best score.</p>}
+        <p className="gz-results__score">{formatScore(score)}</p>
+        <dl className="gz-stats">
+          <div>
+            <dt>Accuracy</dt>
+            <dd>{formatPercent(summary.accuracy)}</dd>
+          </div>
+          <div>
+            <dt>Max combo</dt>
+            <dd>{summary.maxCombo}</dd>
+          </div>
+          <div className="gz-stats--perfect">
+            <dt>Perfect</dt>
+            <dd>{summary.perfect}</dd>
+          </div>
+          <div className="gz-stats--good">
+            <dt>Good</dt>
+            <dd>{summary.good}</dd>
+          </div>
+          <div className="gz-stats--miss">
+            <dt>Miss</dt>
+            <dd>{summary.miss}</dd>
+          </div>
+        </dl>
+        {nudge && <p className="gz-tip">Nice playing! Ready for {DIFFICULTY_LABELS[nudge]}? More chords and faster strumming.</p>}
+        <div className="gz-row">
+          {actions.map((a, i) => (
+            <button key={a.label} className={`gz-btn ${a.primary ? '' : 'gz-btn--ghost'}`} {...nav.itemProps(i)}>
+              {a.label}
+            </button>
+          ))}
+        </div>
+      </div>
+    </ScreenShell>
+  );
+}

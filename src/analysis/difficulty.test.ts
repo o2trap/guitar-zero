@@ -25,7 +25,9 @@ function expectValidLevel(level: LevelChart, duration: number) {
     expect(s.time).toBeGreaterThanOrEqual(0);
     expect(s.time).toBeLessThan(duration);
     if (i > 0) expect(s.time - strums[i - 1].time).toBeGreaterThanOrEqual(0.06 - 1e-9);
-    const active = chords.find((c) => s.time >= c.time - 1e-9 && s.time < c.time + c.duration);
+    // Active chord = last event starting at or before the strum (robust to float rounding of ends).
+    const active = [...chords].reverse().find((c) => c.time <= s.time + 1e-9);
+    if (active) expect(s.time).toBeLessThan(active.time + active.duration + 1e-9);
     expect(active, `strum at ${s.time} has an active chord`).toBeDefined();
     expect(s.chord).toBe(active!.chord);
   }
