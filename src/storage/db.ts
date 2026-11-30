@@ -4,14 +4,17 @@
  * the app can replay without re-upload or re-analysis.
  */
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
-import { DEFAULT_SETTINGS, DIFFICULTIES, type BestScore, type Chart, type Difficulty, type Settings, type SongRecord } from '../types';
+import { DEFAULT_SETTINGS, DIFFICULTIES, type BackingMeta, type BestScore, type Chart, type Difficulty, type Settings, type SongRecord } from '../types';
 import { applyReanalysis, migrateSettingsDifficulty, migrateSong } from './migrate';
 import { requestPersistence } from './persist';
 import { classifyOutcome, entryAfterSuccess, sanitizeMeta, type ReanalysisEntry, type ReanalysisMeta, type ReanalysisOutcome } from './reanalysis';
 
 const DB_NAME = 'guitar-zero';
-/** v2: charts carry per-level data (`chart.levels`); old records are upgraded lazily on read. */
-const DB_VERSION = 2;
+/**
+ * v2: charts carry per-level data (`chart.levels`); old records are upgraded lazily on read.
+ * v3 (stage 4): `stems` store for separated backing tracks (see stems.ts). Songs are untouched.
+ */
+const DB_VERSION = 3;
 const SETTINGS_KEY = 'settings';
 /** Player progress lives next to the settings (same store, own key): no schema bump needed. */
 const PROGRESS_KEY = 'progress';
@@ -29,13 +32,26 @@ export const DEFAULT_PROGRESS: Progress = { tutorialComplete: false, achievement
 
 export const ACHIEVEMENT_LABELS: Record<string, string> = { 'tutorial-complete': 'Tutorial complete' };
 
-interface GZSchema extends DBSchema {
+/** A backing track as stored in the `stems` store (stage 4). Keyed by `songId`. */
+export interface StoredBacking {
+  songId: string;
+  blob: Blob;
+  meta: BackingMeta;
+}
+
+export interface GZSchema extends DBSchema {
   songs: { key: string; value: SongRecord; indexes: { createdAt: number } };
-  settings: { key: string; value: Settings | Progress | ReanalysisMeta };
+  settings: { key: string; value: Settings | Progress | ReanalysisMeta | Record<string, unknown> };
+  stems: { key: string; value: StoredBacking };
 }
 
 let dbPromise: Promise<IDBPDatabase<GZSchema>> | null = null;
 let persistenceRequested = false;
+
+/** The shared connection (stems.ts uses it for the `stems` store). */
+export function openGZDB(): Promise<IDBPDatabase<GZSchema>> {
+  return db();
+}
 
 function db(): Promise<IDBPDatabase<GZSchema>> {
   if (!dbPromise) {
@@ -46,6 +62,8 @@ function db(): Promise<IDBPDatabase<GZSchema>> {
           songs.createIndex('createdAt', 'createdAt');
         }
         if (!d.objectStoreNames.contains('settings')) d.createObjectStore('settings');
+        // v3: backing tracks live apart from songs so listing songs never loads megabytes of audio.
+        if (!d.objectStoreNames.contains('stems')) d.createObjectStore('stems', { keyPath: 'songId' });
       },
       blocking() {
         // Another tab wants to upgrade: let it.
@@ -151,11 +169,12 @@ export async function putSong(rec: SongRecord): Promise<PutSongResult> {
   return { audioStored };
 }
 
+/** Deletes the song, its re-analysis bookkeeping and its backing track (stage 4). */
 export async function deleteSong(id: string): Promise<void> {
-  const tx = (await db()).transaction(['songs', 'settings'], 'readwrite');
+  const tx = (await db()).transaction(['songs', 'settings', 'stems'], 'readwrite');
   const settings = tx.objectStore('settings');
   const meta = sanitizeMeta(await settings.get(REANALYSIS_KEY));
-  const ops: Promise<unknown>[] = [tx.objectStore('songs').delete(id)];
+  const ops: Promise<unknown>[] = [tx.objectStore('songs').delete(id), tx.objectStore('stems').delete(id)];
   if (meta[id]) {
     delete meta[id];
     ops.push(settings.put(meta, REANALYSIS_KEY));
@@ -164,8 +183,8 @@ export async function deleteSong(id: string): Promise<void> {
 }
 
 export async function deleteAllSongs(): Promise<void> {
-  const tx = (await db()).transaction(['songs', 'settings'], 'readwrite');
-  await Promise.all([tx.objectStore('songs').clear(), tx.objectStore('settings').delete(REANALYSIS_KEY), tx.done]);
+  const tx = (await db()).transaction(['songs', 'settings', 'stems'], 'readwrite');
+  await Promise.all([tx.objectStore('songs').clear(), tx.objectStore('settings').delete(REANALYSIS_KEY), tx.objectStore('stems').clear(), tx.done]);
 }
 
 // ---- re-analysis (chord engine upgrades) ----
