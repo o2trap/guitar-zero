@@ -44,3 +44,17 @@ All chart times are SONG time derived from `player.getCurrentTime()`, never wall
 | `src/mic/calibration.ts` | Pure. `estimateLatency(clickTimes: number[], onsetTimes: number[]): { offsetMs: number; jitterMs: number; matched: number; ok: boolean }` (nearest-click matching, outlier rejection, median) |
 | `src/mic/guitarSynth.ts` | Test/tutorial helper. Karplus-Strong strummed guitar chord from `chordShape()` → Float32Array; used by tests and the tutorial demo song |
 | `src/screens/play/input.ts` | `interface InputSource { start(); stop(); onStrum(cb: (songTime: number, chordOk?: boolean) => void) }` — `TapInput` (existing keys/touch/gamepad) and `MicInputSource` (maps ctxTime → song time via the transport/clock, applies latency offset) |
+
+## Chord editor + chord sheets
+
+`Chart` gains optional `edited`, `source: 'auto' | 'user' | 'sheet'`, `autoChords` (the analysis output, kept once edited) and `editedAt`.
+
+| Module | Exports |
+|---|---|
+| `src/chart/track.ts` | Pure. `toTrack(chords, duration)` (contiguous blocks over [0, duration], gaps → "N"), `beatGrid(beat, duration)`, `snapToBeat`, `adjacentBeat`, `blockAt`, `mergeSame`, `sameChords` |
+| `src/chart/edit.ts` | `applyChordEdit(rec, chords, origin, { keepScores })` → record with rebuilt levels, `autoChords` kept, `edited`/`source` set (saving the automatic chords again = not edited); `automaticChords(chart)`, `hasBestScores(rec)` |
+| `src/storage/migrate.ts` | `applyReanalysis(rec, freshChart)` — **a re-analysis never overwrites an edited chart**: only `autoChords` + `version` change; `needsReanalysis(chart, version)`; `migrateChartEditFields(chart)` |
+| `src/sheet/chordToken.ts` | Pure. `parseChordToken(text)` (chord grammar → root/quality/bass + nearest vocab quality `'' \| 'm' \| '7' \| 'maj7' \| 'm7'`), `toVocabLabel`, `transposeLabel`, `vocabLabel` |
+| `src/sheet/parseSheet.ts` | Pure. `parseSheet(text, { capo?, transpose? }): ParsedSheet` — `{ sections: { name, chords: { written, sounding, label, beats? }[], repeat, ref? }[], sequence, capo, detectedCapo, transpose, title?, warnings }` |
+| `src/sheet/align.ts` | `interface SheetAligner { align(sheet, chart): Promise<ChordEvent[]> }`; `naiveAlign` (TEMPORARY, beat-grid DP that prefers automatic chord changes); `defaultAligner` (what the UI uses — swap here) |
+| `src/screens/editor/editorModel.ts` | Pure. `editorReducer` / `initEditor` (select, setChord, split, mergeNext, delete, moveBoundary, nudgeBoundary, insertN, replace, undo, redo) + each op as a function |

@@ -68,7 +68,22 @@ export interface Chart {
   levels: Record<Difficulty, LevelChart>;
   /** Analysis version, bump to invalidate caches. */
   version: number;
+  /**
+   * Chord editor (all optional, additive): true once the player saved hand-fixed or
+   * sheet-derived chords. A re-analysis (e.g. an `ANALYSIS_VERSION` bump) must then only
+   * refresh `autoChords` and never overwrite `chords` — see `applyReanalysis` in storage/migrate.ts.
+   */
+  edited?: boolean;
+  /** Where `chords` came from: automatic analysis, the chord editor, or a pasted chord sheet. Missing = 'auto'. */
+  source?: ChartSource;
+  /** The automatic analysis output, kept once chords are edited so "Reset to automatic" works. */
+  autoChords?: ChordEvent[];
+  /** When the edited chords were saved (ms since epoch). */
+  editedAt?: number;
 }
+
+/** Origin of a chart's base chord track. */
+export type ChartSource = 'auto' | 'user' | 'sheet';
 
 export interface SongRecord {
   /** SHA-256 of file bytes (file) or `yt:<videoId>` (youtube). */

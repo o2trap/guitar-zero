@@ -155,6 +155,11 @@ export class PlayEngine {
     this.raf = requestAnimationFrame(this.frame);
   }
 
+  /** Current song time (seconds; negative during the count-in). Used to open the chord editor at this spot. */
+  get position(): number {
+    return this.songTime();
+  }
+
   get currentState(): EngineState {
     return this.state;
   }

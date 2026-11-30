@@ -32,10 +32,13 @@ export function PlaySession({
   onFinish,
   onQuit,
   onRestart,
+  onFixChords,
 }: {
   song: SongRecord;
   difficulty: Difficulty;
   media: PlayMedia;
+  /** Pause menu "Fix chords": open the chord editor at this song time. */
+  onFixChords?: (songTime: number) => void;
   /** Mic mode: a running microphone (owned by the caller). Null = tap mode. */
   mic?: MicHandle | null;
   onFinish: (r: PlayResult) => void;
@@ -331,6 +334,7 @@ export function PlaySession({
           onQuit={onQuit}
           onSpeed={setSpeed}
           onToggleLoop={() => engineRef.current?.toggleLoop()}
+          onFixChords={onFixChords ? () => onFixChords(Math.max(0, engineRef.current?.position ?? 0)) : undefined}
         />
       )}
     </div>

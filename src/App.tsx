@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { sfx } from './audio/sfx';
 import { AboutScreen } from './screens/AboutScreen';
 import { AnalyzeScreen } from './screens/AnalyzeScreen';
+import { ChordEditor, type EditorStart } from './screens/editor/ChordEditor';
+import { SheetPasteScreen } from './screens/editor/SheetPasteScreen';
 import { MainMenu } from './screens/MainMenu';
 import { PlayScreen, type PlayResult } from './screens/play/PlayScreen';
 import { ResultsScreen } from './screens/ResultsScreen';
@@ -27,6 +29,9 @@ export type Screen =
   | { id: 'songSelect'; focusSongId?: string; notice?: string }
   | { id: 'analyze'; file: File }
   | { id: 'youtube' }
+  /** Chord editor. `returnTo` set = opened from the pause menu: the run restarts afterwards. */
+  | { id: 'editor'; song: SongRecord; startTime?: number; start?: EditorStart; returnTo?: { difficulty: Difficulty } }
+  | { id: 'sheet'; song: SongRecord }
   | { id: 'tutorial'; startAt?: StepId; only?: boolean; returnTo?: 'menu' | 'settings' }
   /** `buffer` + `tutorial`: the tutorial's generated practice song. */
   | { id: 'play'; song: SongRecord; difficulty: Difficulty; run: number; buffer?: AudioBuffer; tutorial?: boolean }
@@ -186,10 +191,39 @@ export function App() {
           onPlay={play}
           onAnalyze={(file) => go({ id: 'analyze', file })}
           onAddYouTube={() => go({ id: 'youtube' })}
+          onEditChords={(song) => go({ id: 'editor', song })}
+          onPasteSheet={(song) => go({ id: 'sheet', song })}
           onBack={toMenu}
         />
       );
       break;
+    case 'editor': {
+      const { song, returnTo } = screen;
+      content = (
+        <ChordEditor
+          key={`${song.id}-${screen.start ? 'sheet' : 'saved'}`}
+          song={song}
+          startTime={screen.startTime}
+          start={screen.start}
+          onDone={(saved) => {
+            if (returnTo) play(saved ?? song, returnTo.difficulty);
+            else toSongs(song.id);
+          }}
+        />
+      );
+      break;
+    }
+    case 'sheet': {
+      const { song } = screen;
+      content = (
+        <SheetPasteScreen
+          song={song}
+          onUse={(chords) => go({ id: 'editor', song, start: { chords, origin: 'sheet' } })}
+          onCancel={() => toSongs(song.id)}
+        />
+      );
+      break;
+    }
     case 'analyze':
       content = <AnalyzeScreen file={screen.file} onDone={(r) => toSongs(r.songId, r.notice)} onCancel={() => toSongs()} />;
       break;
@@ -208,6 +242,7 @@ export function App() {
           onFinish={(r) => void finish(song, difficulty, r, tb)}
           onQuit={() => (tb ? toTutorial('practice') : toSongs(song.id))}
           onRestart={() => (tb ? playTutorial(tb) : play(song, difficulty))}
+          onFixChords={tb ? undefined : (t) => go({ id: 'editor', song, startTime: t, returnTo: { difficulty } })}
         />
       );
       break;

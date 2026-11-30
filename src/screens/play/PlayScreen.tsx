@@ -33,11 +33,14 @@ export function PlayScreen({
   onFinish,
   onQuit,
   onRestart,
+  onFixChords,
 }: {
   song: SongRecord;
   difficulty: Difficulty;
   /** Ready-made audio (generated tutorial backing track). */
   buffer?: AudioBuffer;
+  /** Pause menu "Fix chords" (omit for the tutorial song). */
+  onFixChords?: (songTime: number) => void;
   onFinish: (r: PlayResult) => void;
   onQuit: () => void;
   onRestart: () => void;
@@ -131,7 +134,7 @@ export function PlayScreen({
   const micPending = inputMode === 'mic' && !mic;
 
   if (media?.kind === 'youtube' && !micPending) {
-    return <PlaySession song={song} difficulty={difficulty} media={media} mic={mic} onFinish={onFinish} onQuit={onQuit} onRestart={onRestart} />;
+    return <PlaySession song={song} difficulty={difficulty} media={media} mic={mic} onFinish={onFinish} onQuit={onQuit} onRestart={onRestart} onFixChords={onFixChords} />;
   }
   if (!audio && !preloaded && !videoId) return <RelinkPrompt song={song} onLinked={setAudio} onCancel={onQuit} />;
   if (error) {
@@ -158,5 +161,5 @@ export function PlayScreen({
       </main>
     );
   }
-  return <PlaySession song={song} difficulty={difficulty} media={media} mic={mic} onFinish={onFinish} onQuit={onQuit} onRestart={onRestart} />;
+  return <PlaySession song={song} difficulty={difficulty} media={media} mic={mic} onFinish={onFinish} onQuit={onQuit} onRestart={onRestart} onFixChords={onFixChords} />;
 }

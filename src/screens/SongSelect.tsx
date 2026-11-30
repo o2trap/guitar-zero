@@ -6,6 +6,7 @@ import { DIFFICULTIES, type Difficulty, type SongRecord } from '../types';
 import { Dialog } from '../ui/Dialog';
 import { ScreenShell } from '../ui/ScreenShell';
 import { prefersReducedMotion, useSettings } from '../ui/SettingsContext';
+import { subscribePad } from '../ui/gamepad';
 import { useMenuNav } from '../ui/useMenuNav';
 import { AddSongCard, AddYouTubeCard, SongCard } from './SongCard';
 import { yt } from './youtube/ytBridge';
@@ -19,6 +20,8 @@ export function SongSelect({
   onPlay,
   onAnalyze,
   onAddYouTube,
+  onEditChords,
+  onPasteSheet,
   onBack,
 }: {
   focusSongId?: string;
@@ -26,6 +29,10 @@ export function SongSelect({
   onPlay: (song: SongRecord, d: Difficulty) => void;
   onAnalyze: (file: File) => void;
   onAddYouTube: () => void;
+  /** Open the chord editor for a song (card button, E, gamepad Y). */
+  onEditChords: (song: SongRecord) => void;
+  /** Paste a chord sheet for a song (card button, P, gamepad X). */
+  onPasteSheet: (song: SongRecord) => void;
   onBack: () => void;
 }) {
   const { settings } = useSettings();
@@ -96,18 +103,42 @@ export function SongSelect({
     el?.scrollIntoView({ inline: 'center', block: 'nearest', behavior: reduced ? 'auto' : 'smooth' });
   }, [nav.index, songs, reduced]);
 
-  // Delete key removes the focused song.
+  // Delete key removes the focused song; E edits its chords, P pastes a chord sheet (gamepad Y / X).
   useEffect(() => {
+    const focused = () => (songs && !removing && !message && nav.index < songs.length ? songs[nav.index] : null);
     const onKey = (e: KeyboardEvent) => {
-      if (removing || message || !songs) return;
-      if ((e.key === 'Delete' || e.key === 'x' || e.key === 'X') && nav.index < songs.length) {
+      const s = focused();
+      if (!s || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.key === 'Delete' || e.key === 'x' || e.key === 'X') {
         e.preventDefault();
-        setRemoving(songs[nav.index]);
+        setRemoving(s);
+      } else if (e.key === 'e' || e.key === 'E') {
+        e.preventDefault();
+        sfx.play('select');
+        onEditChords(s);
+      } else if (e.key === 'p' || e.key === 'P') {
+        e.preventDefault();
+        sfx.play('select');
+        onPasteSheet(s);
       }
     };
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [songs, nav.index, removing, message]);
+    const unsub = subscribePad((i) => {
+      const s = focused();
+      if (!s) return;
+      if (i === 'special') {
+        sfx.play('select');
+        onEditChords(s);
+      } else if (i === 'alt') {
+        sfx.play('select');
+        onPasteSheet(s);
+      }
+    });
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      unsub();
+    };
+  }, [songs, nav.index, removing, message, onEditChords, onPasteSheet]);
 
   const confirmRemove = async () => {
     const s = removing;
@@ -125,7 +156,7 @@ export function SongSelect({
   };
 
   return (
-    <ScreenShell title="Choose a song" onBack={onBack} hint="←→ song · ↑↓ level · Enter play · Del remove · Esc back" className="gz-select">
+    <ScreenShell title="Choose a song" onBack={onBack} hint="←→ song · ↑↓ level · Enter play · E edit chords · P paste sheet · Del remove · Esc back" className="gz-select">
       <div className="gz-select__body" onDragOver={(e) => e.preventDefault()} onDrop={onDrop}>
         {error && <p className="gz-warn">{error}</p>}
         <div className="gz-carousel" ref={trackRef} role="listbox" aria-label="Songs" aria-orientation="horizontal">
@@ -141,6 +172,8 @@ export function SongSelect({
                   difficulty={difficulty}
                   navProps={nav.itemProps(i)}
                   onRemove={() => setRemoving(s)}
+                  onEditChords={() => onEditChords(s)}
+                  onPasteSheet={() => onPasteSheet(s)}
                   onPickLevel={(d) => {
                     if (d === difficulty && nav.index === i) onPlay(s, d);
                     else {

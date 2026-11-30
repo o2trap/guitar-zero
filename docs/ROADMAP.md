@@ -41,6 +41,20 @@ Each stage ships as a working, deployable app. Stage 1 is done; stage 2 is in pr
 - [x] Tutorial: headphones → mic → calibration → chord check → generated practice song → done, with "Start here" on first launch
 - [ ] Verified with a real guitar and mic in Chrome, Firefox, Safari and iPad Safari (headless tests use Chromium's fake mic, which can't test detection)
 
+## Chord editor + chord sheets (between stages 3 and 4)
+
+- [x] Chord editor: timeline of the base chord track (beat grid, playhead, zoom), audio preview from the stored file
+- [x] Edit ops: change chord (picker grid, type-ahead, recent), split, merge, delete, boundary drag/nudge with beat snap, insert "no chord", undo/redo; keyboard, gamepad and touch
+- [x] Save rebuilds all levels; keep or clear best scores; "Reset to automatic" (auto chords kept in `chart.autoChords`)
+- [x] Song card "Edit chords" (E / Y) and "Paste sheet" (P / X), ✎ Edited / ♫ Sheet badges; pause menu "Fix chords"
+- [x] Re-analysis rule: an `ANALYSIS_VERSION` bump never overwrites user-edited chords (`applyReanalysis` in `src/storage/migrate.ts`)
+- [x] Chord sheet parser (`src/sheet/parseSheet.ts`): chord-over-lyrics, ChordPro, sections, bar notation, repeats, capo, chord simplification
+- [x] Paste screen with live preview, diagrams, warnings, capo and transpose
+- [ ] Audio-based sheet alignment replacing the temporary `naiveAlign` (`SheetAligner` interface in `src/sheet/align.ts`)
+- [ ] Wire `applyReanalysis` into the version-bump re-analysis when it is added
+- [ ] Audio preview for YouTube songs in the editor
+- [ ] 7th-chord shapes in the editor's diagrams (with the new chord engine)
+
 ## Stage 4: Full scan with stems + synced video
 
 - [ ] Resolve the `htdemucs_6s` weights licence before shipping anything

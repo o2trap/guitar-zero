@@ -36,6 +36,12 @@ Details and checklists: [docs/ROADMAP.md](docs/ROADMAP.md).
 
 (Taken in headless Chromium with its fake microphone, which has no guitar: meters sit at zero and nothing is detected. They show the screens, not detection quality.)
 
+| Chord editor | Chord picker | Paste a chord sheet |
+|---|---|---|
+| ![Chord editor timeline](docs/screenshots/editor.png) | ![Chord picker with type-ahead](docs/screenshots/editor-picker.png) | ![Paste a chord sheet with live preview](docs/screenshots/sheet-paste.png) |
+
+(Made with a synthetic four-chord WAV uploaded through the UI and an invented example sheet.)
+
 ## Levels and scoring
 
 Every analysed song gets three levels, built once and stored with the song:
@@ -102,6 +108,44 @@ Play your real guitar: the game listens through the microphone, finds each strum
 - *Timing feels off:* re-run calibration with the headphones you play with. Bluetooth headphones add 150 ms or more; wired is much better.
 
 **Browser notes.** Works in current Chrome, Edge, Firefox and Safari, including **iPad Safari over HTTPS**. Echo cancellation, noise suppression and auto-gain are turned **off** so the mic hears your guitar as it is (that's another reason headphones are required). Audio is analysed on your device and thrown away; nothing is recorded or uploaded.
+
+## Fixing chords
+
+Automatic chord detection can't be right on every song, so you can fix the chart yourself. Everything stays on your device.
+
+**Open the editor** from song select (the **✎ Edit chords** button under a song card, key **E**, gamepad **Y**) or from the pause menu (**Fix chords**: the editor opens at the moment you paused; when you leave it, the run restarts with the new chart).
+
+**The timeline** shows the song's chord track as coloured blocks (same colours as the highway), with the beat grid, a playhead and zoom. **Play** previews the song from the playhead using the audio stored with the song (file songs). YouTube songs (and files saved without audio) have no preview yet: the playhead runs silently so you can still follow along.
+
+| Action | Keyboard | Gamepad | Touch / mouse |
+|---|---|---|---|
+| Select previous / next chord | ← / → | d-pad ← / → | tap a block |
+| Move the playhead | Shift+← / → (one beat), Home / End | — | tap the ruler or a block |
+| Play / pause | Space | Y | ▶ button |
+| Change chord (picker) | Enter or C | A | *Change chord*, double-click a block |
+| Split at the playhead | S | X | *Split* |
+| Merge with the next chord | M | — | *Merge →* |
+| Delete (a neighbour fills the gap) | Delete / Backspace | — | *Delete* |
+| Insert a one-beat "no chord" gap | N | — | *No chord* |
+| Move the chord's start | , / . (Alt: its end) | LB / RB | drag a block's left edge |
+| Snap to beat on/off | G (hold Shift while dragging for free movement) | — | *Snap to beat* |
+| Zoom | + / − | d-pad ↑ / ↓ | − / + |
+| Undo / redo | Ctrl/Cmd+Z, Ctrl/Cmd+Shift+Z (or Ctrl+Y) | LT / RT | ↶ / ↷ |
+| Save | Ctrl/Cmd+S | Start | *Save chords* |
+
+The **chord picker** has all 12 roots × major, minor, 7, maj7 and m7, plus *No chord*. Type a name (`F#m7`, `Bb`, `Dsus4`; anything outside the game's chords maps to the nearest one), pick a recent chord (keys 1–8) or one already used in the song.
+
+**Saving** rebuilds all three levels from your chords. If the song has best scores you choose **Keep scores** or **Clear scores**. The automatic chords are kept, so **Reset to automatic** always works (it's undoable, and saving it marks the song as not edited). Edited songs show a **✎ Edited** badge, sheet-based ones a **♫ Sheet** badge. A future analysis upgrade re-analyses songs but never overwrites chords you edited: it only refreshes the automatic copy behind *Reset to automatic*.
+
+### Paste a chord sheet
+
+**Paste sheet** on the song card (key **P**, gamepad **X**) or **Paste chord sheet** in the editor: paste the chords from a chord website into the big text box and the preview shows what was understood, section by section, with chord diagrams and warnings. *Your pasted sheet stays on this device* (it isn't even saved, only the chords you keep).
+
+The parser understands chord-over-lyrics sheets (lyrics, tabs and site clutter are ignored), inline `[C]ChordPro` and `{c: Chorus}` / `{soc}` directives, headers like `[Chorus]`, `Verse 1:`, `Intro: C G Am F`, bar notation `| C . . . | G | Am F |` (with `%` and `||: :||`), repeats (`x2`, `(x4)`, `Chorus x2`, `Repeat chorus`, or a bare `Chorus` header with no chords), and `N.C.`. Flats become sharps. Chords outside the game's vocabulary are simplified and listed in a warning (slash chord → its upper chord, sus/add9/6/aug → major, dim → minor, 9/11/13 → 7, m9 → m7, maj9 → maj7), while the preview keeps the original spelling.
+
+**Capo:** "Capo 2", "capo on 3rd fret", `{capo: 3}`… is detected. Chord sheets show the *shapes*; with a capo the song *sounds* higher, so the game uses the sounding chords (written + capo). Adjust **Capo** and **Transpose** before using the chords if the sheet's key doesn't match the recording.
+
+**Use these chords** spreads the sheet's chords over the song and opens the editor so you can fix the timing. For now this uses a simple placeholder alignment (`naiveAlign` in `src/sheet/align.ts`: the sheet's chords in order on the beat grid, preferring the automatic chord changes, every chord at least one beat); lining the sheet up with the actual audio is planned.
 
 ## Getting started
 
@@ -171,7 +215,9 @@ Nothing leaves your device. No accounts, no analytics, no server-side processing
 
 ## Known limitations
 
-- **Chord vocabulary** is major and minor triads only (a limitation of Essentia's `ChordsDetection`). Sevenths, sus and extended chords are reduced to the nearest triad.
+- **Chord vocabulary** is major and minor triads only (a limitation of Essentia's `ChordsDetection`). Sevenths, sus and extended chords are reduced to the nearest triad. The chord editor and sheet paste already use 7 / maj7 / m7 labels; their diagrams show the matching triad until the 7th-chord shapes land.
+- **Pasted chord sheets aren't aligned to the audio yet**: they're spread over the song's beat grid and need timing fixes in the editor.
+- **No audio preview for YouTube songs in the chord editor** (the playhead runs silently).
 - **Demucs weights licence is unclear.** The Demucs code is MIT, but we found no explicit licence grant for the `htdemucs_6s` pretrained weights. Stage 4 will only load weights from a user-visible source once this is resolved; the weights are not in this repository.
 - **No copyrighted audio** is included in the repository. Test fixtures are synthesised at test time.
 
