@@ -69,3 +69,16 @@ Songs whose `chart.version < ANALYSIS_VERSION` are upgraded through `applyReanal
 | `src/storage/db.ts` | `commitReanalysis(id, freshChart, { now? })` (re-reads the song in the transaction, applies `applyReanalysis`, updates bookkeeping); `loadReanalysisMeta()`, `updateReanalysisEntry(id, fn)`, `mapReanalysisMeta(fn)` |
 | `src/storage/reanalysisQueue.ts` | `class ReanalysisQueue(deps)` — one job at a time; `refresh()`, `prioritize(id)`, `setPaused(reason, on)`, `runNow(id, { audio?, force? })`, `reanalyseAll()`, `plan()`, `shouldOfferUpgrade(rec)`, `skipOffer(id)`, `dismissReview(id)`, `subscribe`/`getSnapshot` (useSyncExternalStore), `onEvent` |
 | `src/storage/reanalysisService.ts` | `reanalysisQueue()` — the app's singleton, wired to IndexedDB + `decodeFile` + `analyzeAudio` |
+
+## Stage 4 — Full scan with stems + synced muted-video playback
+
+Decision (maintainer, 2026-11-30): ship stem separation with Demucs **htdemucs_6s** ONNX weights loaded at runtime from Hugging Face (not bundled). The weights' licence is unverified; the maintainer accepted that risk. The UI must show a notice before the first model download (size, source, licence status) and the docs must say so.
+
+| Module | Exports |
+|---|---|
+| `src/stems/support.ts` | `getStemSupport(): Promise<{ ok: boolean; backend: 'webgpu' \| 'wasm' \| null; reason?: string; estSecondsPerMinute?: number }>` — WebGPU (+ shader-f16 if needed) else WASM; refuses weak devices (deviceMemory < 4, low cores, iOS memory limits) with a reason |
+| `src/stems/model.ts` | `ensureModel(onProgress?: (p: { loaded: number; total: number }) => void, signal?): Promise<ModelHandle>` — downloads once, caches (Cache Storage / IndexedDB), verifies size/hash; `modelInfo` { url, bytes, sha256?, source, licenceNote }; `deleteModel()` |
+| `src/stems/separate.ts` | `separateStems(input: { left: Float32Array; right: Float32Array; sampleRate: number }, onProgress?: (p: { done: number; total: number; etaSec: number }) => void, signal?): Promise<Stems>` — runs in a Worker (onnxruntime-web), chunked with overlap-add; `Stems = Record<'drums'\|'bass'\|'other'\|'vocals'\|'guitar'\|'piano', {left, right}>` at 44.1 kHz |
+| `src/stems/backing.ts` | `makeBacking(stems: Stems): { left; right; sampleRate }` (everything except guitar); `encodeBacking(b): Promise<Blob>` (WebCodecs Opus/AAC if available, else 16-bit WAV); `backingKey(songId)` |
+| `src/storage/stems.ts` | `putBacking(songId, blob, meta)`, `getBacking(songId)`, `deleteBacking(songId)`, `listBackings()` — IndexedDB, separate store from songs |
+| `src/screens/play/mediaTransport.ts` | `MediaElementTransport` (Transport impl over an HTMLAudioElement with `preservesPitch = true`, used for stems backing AND for file songs at practice speed < 100%), `SyncedVideoTransport` (muted YouTube player as visual, backing audio as master clock; resync video when drift > 50 ms, on seek, pause, rate change) |
