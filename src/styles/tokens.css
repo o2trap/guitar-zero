@@ -1,0 +1,50 @@
+:root {
+  color-scheme: dark;
+  --bg: #07020f;
+  --bg-2: #13062a;
+  --panel: rgba(20, 7, 42, 0.78);
+  --panel-edge: rgba(190, 120, 255, 0.28);
+  --text: #f4ecff;
+  --muted: #a798c8;
+  --magenta: #ff2bd6;
+  --cyan: #22e6ff;
+  --lime: #b6ff2e;
+  --violet: #8b5bff;
+  --danger: #ff4d6d;
+  --warn: #ffb547;
+
+  /* Judgement + grade colours (swapped in colour-blind mode). */
+  --perfect: var(--lime);
+  --good: var(--cyan);
+  --miss: #ff3f7f;
+  --grade-s: var(--lime);
+  --grade-a: var(--cyan);
+  --grade-b: var(--magenta);
+  --grade-c: #c9a3ff;
+
+  --font-display: 'Orbitron', 'Exo 2', system-ui, sans-serif;
+  --font-body: 'Exo 2', system-ui, -apple-system, 'Segoe UI', sans-serif;
+
+  --radius: 14px;
+  --radius-lg: 22px;
+  --gutter: clamp(16px, 4vw, 40px);
+  --glow-cyan: 0 0 6px rgba(34, 230, 255, 0.9), 0 0 22px rgba(34, 230, 255, 0.55);
+  --glow-magenta: 0 0 6px rgba(255, 43, 214, 0.9), 0 0 22px rgba(255, 43, 214, 0.55);
+  --glow-lime: 0 0 6px rgba(182, 255, 46, 0.9), 0 0 22px rgba(182, 255, 46, 0.5);
+
+  /* Driven from JS: 1 on the beat, decaying to 0. */
+  --beat: 0;
+  --progress: 0;
+  --approach: 0;
+}
+
+:root[data-color-blind] {
+  /* Okabe–Ito inspired: distinguishable for common colour-vision deficiencies. */
+  --perfect: #f0e442;
+  --good: #56b4e9;
+  --miss: #e69f00;
+  --grade-s: #f0e442;
+  --grade-a: #56b4e9;
+  --grade-b: #cc79a7;
+  --grade-c: #d0d0d0;
+}

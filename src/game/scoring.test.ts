@@ -1,5 +1,16 @@
 import { describe, expect, it } from 'vitest';
-import { BASE_POINTS, ScoreKeeper, gradeFor, judge, multiplierFor, starsFor, windowsFor } from './scoring';
+import {
+  BASE_POINTS,
+  ScoreKeeper,
+  gradeFor,
+  judge,
+  judgeStrum,
+  missedStrum,
+  multiplierFor,
+  overallAccuracy,
+  starsFor,
+  windowsFor,
+} from './scoring';
 import type { Judgement } from '../types';
 
 describe('windowsFor', () => {
@@ -118,7 +129,9 @@ describe('ScoreKeeper', () => {
     expect(s.perfect).toBe(6);
     expect(s.good).toBe(2);
     expect(s.miss).toBe(2);
-    expect(s.accuracy).toBeCloseTo((6 + 0.5 * 2) / 10);
+    expect(s.strumAccuracy).toBeCloseTo((6 + 0.5 * 2) / 10);
+    expect(s.accuracy).toBeCloseTo(s.strumAccuracy); // no change targets → strum only
+    expect(s.changes).toMatchObject({ total: 0, clean: 0, missed: 0, accuracy: 1, chordChecked: false });
     expect(s.grade).toBe('B');
     expect(s.stars).toBe(3);
     expect(s.maxCombo).toBe(8);
@@ -175,5 +188,95 @@ describe('ScoreKeeper', () => {
     expect(sk.score).toBe(0);
     expect(sk.crowd).toBe(0.5);
     expect(sk.judgedCount).toBe(0);
+  });
+});
+
+describe('two-track scoring (strums + chord changes)', () => {
+  const W = windowsFor('advanced');
+  const change = (delta: number, chordOk?: boolean) => judgeStrum(delta, W, true, chordOk);
+  const strum = (delta: number, chordOk?: boolean) => judgeStrum(delta, W, false, chordOk);
+
+  it('judgeStrum: chordOk undefined / true / false', () => {
+    expect(change(0)).toMatchObject({ judgement: 'perfect', change: 'clean', chordChecked: false });
+    expect(change(0.15)).toMatchObject({ judgement: 'good', change: 'clean' });
+    expect(change(0.5)).toMatchObject({ judgement: 'miss', change: 'missed' });
+    expect(change(0, true)).toMatchObject({ judgement: 'perfect', change: 'clean', chordChecked: true });
+    expect(change(0.5, true)).toMatchObject({ judgement: 'miss', change: 'missed' });
+    expect(change(0, false)).toMatchObject({ judgement: 'good', timing: 'perfect', change: 'missed', chordChecked: true });
+    expect(strum(0, false)).toMatchObject({ judgement: 'good', change: null });
+    expect(strum(0.5, false)).toMatchObject({ judgement: 'miss', change: null });
+    expect(missedStrum(true)).toMatchObject({ judgement: 'miss', change: 'missed' });
+  });
+
+  it('clean change bonus: +150 on Perfect, +75 on Good, multiplied', () => {
+    const sk = new ScoreKeeper([{ isChange: true }, { isChange: true }], 'advanced');
+    const r1 = sk.register(change(0));
+    expect(r1).toMatchObject({ strumPoints: 100, changePoints: 150, points: 250, change: 'clean' });
+    expect(r1.callouts).toEqual({ strum: 'PERFECT', change: 'CLEAN CHANGE!' });
+    const r2 = sk.register(change(0.15));
+    expect(r2).toMatchObject({ strumPoints: 50, changePoints: 75, points: 125, combo: 2 });
+
+    const big = new ScoreKeeper(100, 'advanced', { changeCount: 1 });
+    for (let i = 0; i < 9; i++) big.register('perfect');
+    const r10 = big.register(change(0));
+    expect(r10).toMatchObject({ multiplier: 2, strumPoints: 200, changePoints: 300 });
+  });
+
+  it('wrong chord: strum Good, change Missed, combo broken, WRONG CHORD callout', () => {
+    const sk = new ScoreKeeper([{ isChange: false }, { isChange: false }, { isChange: true }], 'advanced');
+    sk.register(strum(0));
+    sk.register(strum(0));
+    const r = sk.register(change(0, false));
+    expect(r).toMatchObject({ judgement: 'good', change: 'missed', strumPoints: 50, changePoints: 0, combo: 0, comboBroken: true, wrongChord: true });
+    expect(r.callouts).toEqual({ strum: 'GOOD', change: 'WRONG CHORD' });
+    expect(sk.maxCombo).toBe(3);
+  });
+
+  it('timing-missed change: MISS + MISSED CHANGE', () => {
+    const sk = new ScoreKeeper([{ isChange: true }], 'beginner');
+    const r = sk.register(missedStrum(true));
+    expect(r.callouts).toEqual({ strum: 'MISS', change: 'MISSED CHANGE' });
+    expect(r.points).toBe(0);
+  });
+
+  it('summary carries both tracks and weights 0.6 / 0.4', () => {
+    // 10 strums, 4 of them changes.
+    const strums = Array.from({ length: 10 }, (_, i) => ({ isChange: i % 3 === 0 }));
+    const sk = new ScoreKeeper(strums, 'advanced');
+    expect(sk.changeCount).toBe(4);
+    sk.register(change(0, true)); // 0: perfect, clean
+    sk.register(strum(0)); // 1
+    sk.register(strum(0.15)); // 2: good
+    sk.register(change(0, false)); // 3: good, missed (wrong chord)
+    sk.register(strum(0)); // 4
+    sk.register(strum(0)); // 5
+    sk.register(change(0.15, true)); // 6: good, clean
+    sk.register(strum(0)); // 7
+    sk.register(strum(0)); // 8
+    // 9 (change) never registered → strum miss + missed change
+    const s = sk.summary();
+    expect(s.perfect).toBe(6);
+    expect(s.good).toBe(3);
+    expect(s.miss).toBe(1);
+    expect(s.strumAccuracy).toBeCloseTo(7.5 / 10);
+    expect(s.changes).toEqual({ clean: 2, missed: 2, total: 4, accuracy: 0.5, chordChecked: true });
+    expect(s.accuracy).toBeCloseTo(0.6 * 0.75 + 0.4 * 0.5);
+    expect(s.grade).toBe('C');
+    expect(s.stars).toBe(2);
+  });
+
+  it('tap mode summary: chordChecked false', () => {
+    const sk = new ScoreKeeper([{ isChange: true }, { isChange: false }], 'pro');
+    sk.register(judgeStrum(0, windowsFor('pro'), true));
+    sk.register(judgeStrum(0, windowsFor('pro'), false));
+    const s = sk.summary();
+    expect(s.changes).toMatchObject({ clean: 1, total: 1, accuracy: 1, chordChecked: false });
+    expect(s).toMatchObject({ accuracy: 1, grade: 'S', stars: 5 });
+  });
+
+  it('overallAccuracy weighting', () => {
+    expect(overallAccuracy(1, 0, 5)).toBeCloseTo(0.6);
+    expect(overallAccuracy(0, 1, 5)).toBeCloseTo(0.4);
+    expect(overallAccuracy(0.8, 0, 0)).toBeCloseTo(0.8);
   });
 });

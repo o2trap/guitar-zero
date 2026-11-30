@@ -9,36 +9,33 @@
  *   (no penalty; the UI may play a dull click).
  * - `tick(songTime)` turns targets whose Good window has fully passed
  *   (songTime > time + good) into misses and returns them.
- * - `chordOk` (stage 3, mic chord matching): when `false`, the matched target is
- *   consumed according to `wrongChord`:
- *     'miss'      (default) → judged Miss.
- *     'downgrade'           → Perfect becomes Good, Good becomes Miss.
- *   Omitted / `true` → timing-only judgement (stage 1 keyboard / tap strum).
+ * - Each result carries BOTH tracks (see `scoring.ts` / `judgeStrum`):
+ *   the strum timing judgement and, for `isChange` strums, the chord-change
+ *   judgement. `chordOk` (stage 3, mic): true = right chord, false = wrong chord
+ *   (strum capped at Good, change Missed), undefined = tap mode (timing only,
+ *   `chordChecked: false`).
+ * - Pass results straight to `ScoreKeeper.register(result)`.
  * - `total` = number of targets with a finite time (= strums.length for valid charts).
  *
  * Indices reported (`MatchResult.index`) are indices into the ORIGINAL array
  * passed to the constructor, so they can be handed straight to
  * `Highway3D.markJudged()` (which takes indices into `level.strums`).
  */
-import type { Judgement, StrumNote, TimingWindows } from '../types';
-import { judge } from './scoring';
+import type { StrumNote, TimingWindows } from '../types';
+import { judgeStrum, missedStrum, type StrumJudgement } from './scoring';
 
 export interface Timed {
   time: number;
+  /** Chord-change target too (StrumNote.isChange). Missing = false. */
+  isChange?: boolean;
 }
 
-export interface MatchResult<T extends Timed = StrumNote> {
+export interface MatchResult<T extends Timed = StrumNote> extends StrumJudgement {
   /** Index into the original targets array. */
   index: number;
   note: T;
-  judgement: Judgement;
   /** hitTime − targetTime in seconds (negative = early). NaN for tick misses. */
   delta: number;
-}
-
-export interface InputMatcherOptions {
-  /** What a wrong chord (`chordOk === false`) does. Default 'miss'. */
-  wrongChord?: 'miss' | 'downgrade';
 }
 
 interface Slot<T> {
@@ -52,22 +49,22 @@ const EPS = 1e-9;
 export class InputMatcher<T extends Timed = StrumNote> {
   private readonly slots: Slot<T>[];
   private readonly windows: TimingWindows;
-  private readonly wrongChord: 'miss' | 'downgrade';
   /** All slots before this index are resolved. */
   private cursor = 0;
   private resolved = 0;
 
-  constructor(notes: readonly T[], windows: TimingWindows, opts: InputMatcherOptions = {}) {
+  constructor(notes: readonly T[], windows: TimingWindows) {
     this.windows = { perfect: windows.perfect, good: windows.good };
-    this.wrongChord = opts.wrongChord ?? 'miss';
     this.slots = notes
       .map((note, index) => ({ index, note, done: false }))
       .filter((s) => Number.isFinite(s.note.time))
       .sort((a, b) => a.note.time - b.note.time || a.index - b.index);
   }
 
-  /** Number of scored targets. */
+  /** Number of strum targets. */
   get total(): number { return this.slots.length; }
+  /** Number of chord-change targets. */
+  get changeTotal(): number { return this.slots.reduce((n, s) => n + (s.note.isChange ? 1 : 0), 0); }
   /** Number of targets already judged. */
   get judgedCount(): number { return this.resolved; }
   get isDone(): boolean { return this.resolved >= this.slots.length; }
@@ -79,10 +76,11 @@ export class InputMatcher<T extends Timed = StrumNote> {
   }
 
   /**
-   * Register a strum at `songTime`. Returns the judged target, or `null` when no
-   * un-judged target's Good window contains the hit.
+   * Register a strum at `songTime`. `chordOk`: true/false from chord detection,
+   * undefined in tap mode. Returns the judged target, or `null` when no
+   * un-judged target's Good window contains the hit (ghost strum).
    */
-  hit(songTime: number, chordOk = true): MatchResult<T> | null {
+  hit(songTime: number, chordOk?: boolean): MatchResult<T> | null {
     if (!Number.isFinite(songTime)) return null;
     const good = this.windows.good;
     let best: Slot<T> | null = null;
@@ -101,13 +99,8 @@ export class InputMatcher<T extends Timed = StrumNote> {
     if (!best) return null;
 
     const delta = songTime - best.note.time;
-    let j = judge(delta, this.windows);
-    if (!chordOk) {
-      if (this.wrongChord === 'miss') j = 'miss';
-      else j = j === 'perfect' ? 'good' : 'miss';
-    }
     this.resolve(best);
-    return { index: best.index, note: best.note, judgement: j, delta };
+    return { ...judgeStrum(delta, this.windows, !!best.note.isChange, chordOk), index: best.index, note: best.note, delta };
   }
 
   /** Mark every target whose Good window has passed as Miss. Returns the newly missed ones. */
@@ -119,7 +112,7 @@ export class InputMatcher<T extends Timed = StrumNote> {
       if (songTime <= s.note.time + good + EPS) break;
       if (!s.done) {
         this.resolve(s);
-        out.push({ index: s.index, note: s.note, judgement: 'miss', delta: Number.NaN });
+        out.push({ ...missedStrum(!!s.note.isChange), index: s.index, note: s.note, delta: Number.NaN });
       }
     }
     return out;

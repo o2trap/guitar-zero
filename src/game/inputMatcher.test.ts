@@ -81,19 +81,34 @@ describe('InputMatcher', () => {
 
   it('works with any {time} targets', () => {
     const m = new InputMatcher([{ time: 1 }, { time: 2 }], W);
-    expect(m.hit(2.01)?.index).toBe(1);
+    expect(m.hit(2.01)).toMatchObject({ index: 1, isChange: false, change: null });
   });
 
-  it('chordOk=false → Miss by default, consuming the event', () => {
-    const m = new InputMatcher([ev(1)], W);
-    expect(m.hit(1.0, false)).toMatchObject({ index: 0, judgement: 'miss' });
-    expect(m.hit(1.01)).toBeNull();
-  });
+  describe('two tracks: strum timing + chord changes', () => {
+    it('non-change strums have no change judgement', () => {
+      const m = new InputMatcher([ev(1)], W);
+      expect(m.hit(1)).toMatchObject({ judgement: 'perfect', isChange: false, change: null, chordChecked: false });
+    });
 
-  it("chordOk=false with wrongChord 'downgrade'", () => {
-    const m = new InputMatcher([ev(1), ev(2)], W, { wrongChord: 'downgrade' });
-    expect(m.hit(1.0, false)?.judgement).toBe('good');
-    expect(m.hit(2.15, false)?.judgement).toBe('miss');
+    it('chordOk undefined (tap mode): change judged on timing only, chordChecked false', () => {
+      const m = new InputMatcher([ev(1, 'C', true), ev(2, 'G', true)], W);
+      expect(m.changeTotal).toBe(2);
+      expect(m.hit(1.12)).toMatchObject({ judgement: 'good', timing: 'good', change: 'clean', chordChecked: false });
+      expect(m.tick(5)[0]).toMatchObject({ index: 1, judgement: 'miss', change: 'missed' });
+    });
+
+    it('chordOk true: clean change, chordChecked true', () => {
+      const m = new InputMatcher([ev(1, 'C', true)], W);
+      expect(m.hit(1.0, true)).toMatchObject({ judgement: 'perfect', change: 'clean', chordChecked: true, chordOk: true });
+    });
+
+    it('chordOk false: strum capped at Good, change Missed, target consumed', () => {
+      const m = new InputMatcher([ev(1, 'C', true), ev(2, 'C', false), ev(3, 'G', true)], W);
+      expect(m.hit(1.0, false)).toMatchObject({ judgement: 'good', timing: 'perfect', change: 'missed', chordChecked: true });
+      expect(m.hit(1.01)).toBeNull();
+      expect(m.hit(2.15, false)).toMatchObject({ judgement: 'good', change: null });
+      expect(m.hit(3.0, true)).toMatchObject({ change: 'clean' });
+    });
   });
 
   it('reset allows replaying', () => {

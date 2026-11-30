@@ -52,6 +52,7 @@ import {
 } from 'three';
 import type { ChordEvent, Judgement, LevelChart, StrumNote } from '../types';
 import { chordFamilyColor, chordQuality, hexToRgb } from './chordColors';
+import type { ChangeJudgement } from './scoring';
 import {
   lowerBound,
   makeLayout,
@@ -231,6 +232,7 @@ export class Highway3D {
   private strums: PlayStrum[] = [];
   private judged: JudgedState[] = [];
   private hitAt: number[] = [];
+  private changeMissed: boolean[] = [];
   private origToIdx = new Map<number, number>();
   private readonly splace: StrumPlacement = { visible: false, z: 0, approach: 0 };
 
@@ -357,6 +359,7 @@ export class Highway3D {
       .sort((a, b) => a.time - b.time || a.orig - b.orig);
     this.judged = new Array<JudgedState>(this.strums.length).fill(0);
     this.hitAt = new Array<number>(this.strums.length).fill(-1e9);
+    this.changeMissed = new Array<boolean>(this.strums.length).fill(false);
     this.origToIdx = new Map(this.strums.map((n, i) => [n.orig, i]));
 
     this.events = chords
@@ -380,19 +383,23 @@ export class Highway3D {
     if (!this.alive()) return;
     this.judged.fill(0);
     this.hitAt.fill(-1e9);
+    this.changeMissed.fill(false);
   }
 
   /**
    * Mark a strum (index into `level.strums`, i.e. InputMatcher's
    * `MatchResult.index`) as hit or missed. Hit markers pop at the hit line
    * (and the chord card, if this strum starts it); missed ones turn grey.
+   * Pass `change` (MatchResult.change): a 'missed' change (e.g. wrong chord on an
+   * on-time strum) greys the chord card even though the marker pops.
    * Call before `flash()` to tint the particle burst with the chord colour.
    */
-  markJudged(index: number, j: Judgement): void {
+  markJudged(index: number, j: Judgement, change: ChangeJudgement | null = null): void {
     if (!this.alive()) return;
     const i = this.origToIdx.get(index);
     if (i === undefined) return;
     this.judged[i] = j === 'miss' ? 2 : 1;
+    this.changeMissed[i] = change === 'missed';
     if (j !== 'miss') {
       this.hitAt[i] = nowMs();
       this.lastHitColor.copy(this.lookFor(this.strums[i].chord).color);
@@ -959,7 +966,7 @@ export class Highway3D {
       const ev = this.events[i];
       // A card follows the judgement of the strum that starts it; cards without
       // one are treated as consumed when they reach the hit line.
-      const state: JudgedState = ev.strum >= 0 ? this.judged[ev.strum] : 0;
+      const state: JudgedState = ev.strum < 0 ? 0 : this.changeMissed[ev.strum] ? 2 : this.judged[ev.strum];
       const p = placeEvent(ev, songTime, this.layout, state === 1 || ev.strum < 0, this.place);
       const popT = ev.strum >= 0 ? (wall - this.hitAt[ev.strum]) / POP_MS : -1;
       const popping = state === 1 && popT >= 0 && popT < 1;
@@ -1046,6 +1053,7 @@ export class Highway3D {
       const state = this.judged[i];
       const popT = (wall - this.hitAt[i]) / POP_MS;
       const popping = state === 1 && popT >= 0 && popT < 1;
+      if (state === 1 && !popping) continue; // hit markers vanish once their pop ends
       const p = placeStrum(st.time, songTime, this.layout, state === 1, this.splace);
       if (!p.visible && !popping) continue;
       const mesh = st.isChange ? this.changeMarkers : this.markers;

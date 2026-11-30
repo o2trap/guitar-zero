@@ -1,0 +1,93 @@
+/* Animated backdrop: sky gradient, beat-reactive horizon sun, beams and a scrolling perspective grid. */
+.gz-bg {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  pointer-events: none;
+  background: radial-gradient(ellipse at 50% 120%, #2a0a4f 0%, var(--bg-2) 45%, var(--bg) 80%);
+}
+
+.gz-bg__sky {
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(1px 1px at 12% 18%, #fff8 50%, transparent 51%),
+    radial-gradient(1px 1px at 72% 12%, #fff6 50%, transparent 51%),
+    radial-gradient(1.5px 1.5px at 38% 30%, #c9f6ff99 50%, transparent 51%),
+    radial-gradient(1px 1px at 86% 34%, #fff5 50%, transparent 51%),
+    radial-gradient(1px 1px at 22% 44%, #ffd6f899 50%, transparent 51%),
+    radial-gradient(1.5px 1.5px at 58% 22%, #fff7 50%, transparent 51%);
+  opacity: 0.8;
+}
+
+.gz-bg__sun {
+  position: absolute;
+  left: 50%;
+  top: 56%;
+  width: min(90vw, 760px);
+  aspect-ratio: 1;
+  transform: translate(-50%, -50%) scale(calc(0.96 + var(--beat) * 0.06));
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(255, 43, 214, 0.55) 0%, rgba(139, 91, 255, 0.25) 35%, transparent 68%);
+  opacity: calc(0.55 + var(--beat) * 0.45);
+  filter: blur(6px);
+}
+
+.gz-bg__beams {
+  position: absolute;
+  left: 50%;
+  top: 56%;
+  width: 200vmax;
+  height: 200vmax;
+  transform: translate(-50%, -50%);
+  background: repeating-conic-gradient(from 0deg, rgba(34, 230, 255, 0.07) 0deg 2deg, transparent 2deg 15deg);
+  mask-image: radial-gradient(circle, #000 0%, transparent 45%);
+  -webkit-mask-image: radial-gradient(circle, #000 0%, transparent 45%);
+  opacity: calc(0.4 + var(--beat) * 0.6);
+  animation: gz-spin 90s linear infinite;
+}
+
+@keyframes gz-spin {
+  to {
+    transform: translate(-50%, -50%) rotate(360deg);
+  }
+}
+
+.gz-bg__floor {
+  position: absolute;
+  left: -50%;
+  right: -50%;
+  bottom: 0;
+  height: 44%;
+  perspective: 320px;
+  perspective-origin: 50% 0%;
+  overflow: hidden;
+  mask-image: linear-gradient(to bottom, transparent, #000 35%);
+  -webkit-mask-image: linear-gradient(to bottom, transparent, #000 35%);
+}
+
+.gz-bg__grid {
+  position: absolute;
+  inset: -100% 0 0 0;
+  transform-origin: 50% 100%;
+  transform: rotateX(62deg);
+  background-image:
+    linear-gradient(to right, rgba(34, 230, 255, calc(0.35 + var(--beat) * 0.4)) 1.5px, transparent 1.5px),
+    linear-gradient(to bottom, rgba(255, 43, 214, calc(0.35 + var(--beat) * 0.4)) 1.5px, transparent 1.5px);
+  background-size: 64px 64px;
+  animation: gz-grid 1.2s linear infinite;
+}
+
+@keyframes gz-grid {
+  to {
+    background-position: 0 64px;
+  }
+}
+
+.gz-bg__scan {
+  position: absolute;
+  inset: 0;
+  background: repeating-linear-gradient(to bottom, rgba(255, 255, 255, 0.025) 0 1px, transparent 1px 3px);
+  mix-blend-mode: overlay;
+}

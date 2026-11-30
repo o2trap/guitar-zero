@@ -295,6 +295,8 @@ export class ScoreKeeper {
       crowdDelta += CROWD_GAIN[j];
       zeroDelta += ZERO_GAIN[j];
       if (this._combo % 10 === 0) zeroDelta += ZERO_STREAK_BONUS;
+      // Combo reached by this strum counts toward max even if a missed change resets it below.
+      if (this._combo > this._maxCombo) this._maxCombo = this._combo;
     }
 
     // --- change track ---
@@ -314,10 +316,6 @@ export class ScoreKeeper {
         zeroDelta -= ZERO_MISS_PENALTY;
       }
     }
-
-    if (this._combo > this._maxCombo) this._maxCombo = this._combo;
-    // Combo reached during this strum counts toward max even if a missed change reset it.
-    if (j !== 'miss' && prevCombo + 1 > this._maxCombo) this._maxCombo = prevCombo + 1;
 
     const points = strumPoints + changePoints;
     this._score += points;
