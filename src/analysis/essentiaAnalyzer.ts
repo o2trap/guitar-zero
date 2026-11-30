@@ -3,7 +3,7 @@
  * the WASM module and mono samples; get a `Chart`. Runs unchanged in Node (tests) and in the
  * analysis Web Worker.
  *
- * Pipeline (44.1 kHz mono), default 'hmm' engine (ANALYSIS_VERSION 2, Chordino-like):
+ * Pipeline (44.1 kHz mono), default 'hmm' engine (ANALYSIS_VERSION 2-3, Chordino-like):
  *  1. Resample to 44100 Hz if needed (windowed sinc).
  *  2. Beats: RhythmExtractor2013 (multifeature), run on <=120 s chunks with 10 s overlap and
  *     stitched, so WASM heap stays bounded for long songs (the Emscripten heap never shrinks).
@@ -13,9 +13,10 @@
  *     transcription -> 12-bin treble and bass chroma.
  *  4. Frames (beatSync.ts): median chroma per beat when beat confidence >= 0.3, else per 0.25 song
  *     seconds. Frames quieter than -40 dB relative to the loud parts (or -60 dBFS) are silent.
- *  5. Decoding (chordModel.ts): key estimate (essentia Key on the mean chroma, refined from a first
- *     decoding pass), then Viterbi over N + 12 x {maj, min, 7, maj7, m7} with templates, bass-root
- *     evidence, a low-salience "N" model, strong self-transitions and a mild key prior.
+ *  5. Decoding (chordModel.ts via frameDecoder.ts): key estimate (essentia Key on the mean chroma,
+ *     refined from a first decoding pass), then Viterbi over N + 12 x {maj, min, 7, maj7, m7} (+ power
+ *     chords reported as major) with templates, bass-root evidence, a low-salience "N" model, weak
+ *     frames carrying the current chord, strong self-transitions and a key prior.
  *  6. Segments: merge runs, absorb blips < 0.35 s (boundaries are already on beats).
  *  7. Levels: beginner / advanced / pro chord lists + strum targets (see difficulty.ts; beginner
  *     reduces 7ths to triads). `analyzeRaw` stops before this step (used by the YouTube quick scan,
@@ -38,18 +39,11 @@ import type { EssentiaInstance, EssentiaWASMModule, VectorFloat } from './essent
 import { resample } from './resample';
 import { buildAllLevels } from './difficulty';
 import { refineBoundaries } from './refine';
-import { NO_CHORD, absorbShort, framesToEvents, medianInterval, normalizeEvents } from './segments';
+import { NO_CHORD, framesToEvents, medianInterval } from './segments';
 import { computeChroma, type ChromaOptions } from './chroma';
 import { aggregate, beatGrid, fixedGrid } from './beatSync';
-import {
-  decodeChords,
-  emissionLogLik,
-  keyFromChords,
-  keyFromProfile,
-  keyNameToPc,
-  type ChordModelOptions,
-  type Key,
-} from './chordModel';
+import { emissionLogLik, keyFromProfile, keyNameToPc, type ChordModelOptions, type Key } from './chordModel';
+import { MIN_CHORD_SECONDS, chromaProfile, decodeFrameChords, tonalSalience } from './frameDecoder';
 
 export type { Key } from './chordModel';
 
@@ -109,9 +103,11 @@ export interface RawAnalysis {
 
 /**
  * Bump to invalidate cached analyses. 2: NNLS-style chroma + beat-synchronous HMM decoding with a
- * 7th-chord vocabulary ("7", "maj7", "m7" labels may now appear).
+ * 7th-chord vocabulary ("7", "maj7", "m7" labels may now appear). 3: chord model tuned on real
+ * guitar recordings (GuitarSet): power chords / third-less runs reported as major, weak frames keep
+ * the current chord, stronger key prior, m7 penalty (chordModel.ts DEFAULT_CHORD_MODEL).
  */
-export const ANALYSIS_VERSION = 2;
+export const ANALYSIS_VERSION = 3;
 export const ANALYSIS_SAMPLE_RATE = 44100;
 
 const FRAME_SIZE = 4096;
@@ -122,8 +118,6 @@ const HOP_SIZE = 2048;
  * at 1 s); not yet tuned on real recordings.
  */
 const CHORD_WINDOW_SECONDS = 0.75;
-/** Minimum chord event length in the raw chart (seconds). */
-const MIN_CHORD_SECONDS = 0.35;
 /** RhythmExtractor2013 chunking. */
 const BEAT_CHUNK_SECONDS = 120;
 const BEAT_OVERLAP_SECONDS = 10;
@@ -172,7 +166,7 @@ export interface AnalyzeOptions {
    */
   timeScale?: number;
   /**
-   * Chord engine. 'hmm' (default, ANALYSIS_VERSION 2): tuned NNLS-style treble/bass chroma with
+   * Chord engine. 'hmm' (default, ANALYSIS_VERSION 2+): tuned NNLS-style treble/bass chroma with
    * harmonic/percussive separation, beat-synchronous frames and Viterbi decoding over
    * {maj, min, 7, maj7, m7, N} with a key prior. 'legacy': ANALYSIS_VERSION 1 pipeline (HPCP +
    * ChordsDetection, maj/min only); `chordWindowSeconds`, `refineBoundaries` and `snapToBeats` only
@@ -312,8 +306,8 @@ function legacyChords(
 }
 
 /**
- * ANALYSIS_VERSION 2 chord pipeline: chroma (chroma.ts) -> beat-synchronous median frames
- * (beatSync.ts) -> key estimate -> Viterbi decoding (chordModel.ts) -> events.
+ * hmm chord pipeline (ANALYSIS_VERSION 2+): chroma (chroma.ts) -> beat-synchronous median frames
+ * (beatSync.ts) -> key estimate -> Viterbi decoding + events (frameDecoder.ts, chordModel.ts).
  */
 function hmmChords(
   essentia: EssentiaInstance,
@@ -356,74 +350,26 @@ function hmmChords(
   const salience = tonalSalience(agg.treble, agg.bass, silent);
   const input = { treble: agg.treble, bass: agg.bass, silent, durations, salience };
   const keyMode = options.key ?? 'chords';
-  let key: Key | null = null;
-  if (keyMode !== 'none') {
-    const profile = chromaProfile(agg.treble, agg.bass, silent, durations);
-    key = keyFromChroma(essentia, profile, keyMode === 'profile' ? 'profile' : 'essentia');
-    if (keyMode === 'chords') {
-      // Two passes: decode with the chroma key, then re-estimate the key from the chords found
-      // (far more robust between neighbouring keys) and decode again.
-      const first = decodeChords(input, key, options.chordModel);
-      key = keyFromChords(first.labels, durations, profile) ?? key;
-    }
-  }
-  const { labels, confidence } = decodeChords(input, key, options.chordModel);
+  const profile = chromaProfile(agg.treble, agg.bass, silent, durations);
+  const initialKey =
+    keyMode === 'none' ? null : keyFromChroma(essentia, profile, keyMode === 'profile' ? 'profile' : 'essentia');
+  const decoded = decodeFrameChords(input, bounds, initialKey, profile, duration, {
+    keyMode: keyMode === 'none' ? 'none' : keyMode === 'chords' ? 'chords' : 'fixed',
+    chordModel: options.chordModel,
+    timeScale,
+  });
   let scores: ChordScores | undefined;
   if (options.includeScores) {
     const { vocab, logLik } = emissionLogLik(input, options.chordModel);
     const frames: ChordScores['frames'] = [];
     for (let j = 0; j < n; j++) frames.push({ start: bounds[j], end: bounds[j + 1] });
-    scores = { frames, vocab, logLik, key, timeScale };
-    if (options.includeFeatures) scores.features = { treble: agg.treble, bass: agg.bass, rms: agg.rms, silent, salience, labels: [...labels] };
+    scores = { frames, vocab, logLik, key: decoded.key, timeScale };
+    if (options.includeFeatures) {
+      scores.features = { treble: agg.treble, bass: agg.bass, rms: agg.rms, silent, salience, labels: [...decoded.labels] };
+    }
   }
   report('chords', 0.5);
-
-  const events: ChordEvent[] = [];
-  for (let j = 0; j < n; j++) {
-    events.push({
-      time: bounds[j],
-      duration: bounds[j + 1] - bounds[j],
-      chord: labels[j],
-      strength: labels[j] === NO_CHORD ? 0 : confidence[j],
-    });
-  }
-  const merged = absorbShort(events, MIN_CHORD_SECONDS / timeScale);
-  for (const e of merged) e.strength = e.chord === NO_CHORD ? 0 : Math.min(1, Math.max(0.01, e.strength ?? 0));
-  return { chords: normalizeEvents(merged, duration), scores };
-}
-
-/** Chroma energy per frame relative to the median over non-silent frames (see DecodeInput.salience). */
-function tonalSalience(treble: Float32Array, bass: Float32Array, silent: Uint8Array): Float32Array {
-  const n = silent.length;
-  const energy = new Float32Array(n);
-  const voiced: number[] = [];
-  for (let j = 0; j < n; j++) {
-    let e = 0;
-    for (let k = 0; k < 12; k++) e += treble[j * 12 + k] + bass[j * 12 + k];
-    energy[j] = e;
-    if (!silent[j]) voiced.push(e);
-  }
-  voiced.sort((a, b) => a - b);
-  const med = voiced.length ? voiced[voiced.length >> 1] : 0;
-  return energy.map((e) => (med > 0 ? e / med : 0));
-}
-
-/** Duration-weighted mean of the normalised treble chroma + half the normalised bass chroma (C = 0). */
-function chromaProfile(treble: Float32Array, bass: Float32Array, silent: Uint8Array, durations: Float32Array): Float64Array {
-  const profile = new Float64Array(12);
-  for (let j = 0; j < durations.length; j++) {
-    if (silent[j]) continue;
-    let tn = 0;
-    let bn = 0;
-    for (let k = 0; k < 12; k++) {
-      tn += treble[j * 12 + k];
-      bn += bass[j * 12 + k];
-    }
-    for (let k = 0; k < 12; k++) {
-      profile[k] += durations[j] * ((tn > 0 ? treble[j * 12 + k] / tn : 0) + 0.5 * (bn > 0 ? bass[j * 12 + k] / bn : 0));
-    }
-  }
-  return profile;
+  return { chords: decoded.chords, scores };
 }
 
 /**
@@ -432,7 +378,7 @@ function chromaProfile(treble: Float32Array, bass: Float32Array, silent: Uint8Ar
  * correlation in JS (also the fallback). Not KeyExtractor: it would copy the whole song into WASM
  * and recompute HPCP for no gain.
  */
-function keyFromChroma(essentia: EssentiaInstance, profile: Float64Array, method: 'essentia' | 'profile'): Key | null {
+export function keyFromChroma(essentia: EssentiaInstance, profile: Float64Array, method: 'essentia' | 'profile'): Key | null {
   if (method === 'essentia') {
     let vec: VectorFloat | null = null;
     try {

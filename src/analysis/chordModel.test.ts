@@ -135,3 +135,57 @@ describe('keys', () => {
     expect(keyFromProfile(new Float64Array(12))).toBeNull();
   });
 });
+
+describe('real-guitar handling (ANALYSIS_VERSION 3)', () => {
+  /** ANALYSIS_VERSION 2 behaviour: none of the v3 additions. */
+  const V2 = { powerChordPenalty: null, thirdlessMajor: 0, weakSalience: 0, m7Penalty: undefined, keyPrior: 1 } as const;
+  const C_MINOR = { tonic: 0, minor: true, strength: 1 };
+
+  /** Like `frames`, with a per-segment salience (default 1). */
+  function framesSal(spec: Array<[notes: string[], bass: string, n: number, salience?: number]>): DecodeInput {
+    const input = frames(spec.map(([notes, b, n]) => [notes, b, n]));
+    input.salience = new Float32Array(input.durations.length);
+    let f = 0;
+    for (const [, , n, sal = 1] of spec) for (let k = 0; k < n; k++) input.salience[f++] = sal;
+    return input;
+  }
+
+  it('a power chord (root + fifth, no third) is reported as major, even in a minor key', () => {
+    const c5 = frames([[['C', 'G'], 'C', 8]]);
+    expect(decodeChords(c5, C_MINOR, V2).labels[0]).toBe('Cm'); // the v2 failure: key prior picks the minor
+    expect(new Set(decodeChords(c5, C_MINOR).labels)).toEqual(new Set(['C']));
+    // B5 in G major used to come out as Bm (diatonic) or Gmaj7 (contains B and F#).
+    const b5 = frames([[['B', 'F#'], 'B', 8]]);
+    expect(new Set(decodeChords(b5, { tonic: 7, minor: false, strength: 1 }).labels)).toEqual(new Set(['B']));
+  });
+
+  it('each fix works on its own: power-chord states, or third-less minor runs relabelled major', () => {
+    const c5 = frames([[['C', 'G'], 'C', 8]]);
+    expect(decodeChords(c5, C_MINOR, { ...V2, powerChordPenalty: 0.1 }).labels[0]).toBe('C');
+    expect(decodeChords(c5, C_MINOR, { ...V2, thirdlessMajor: 0.1 }).labels[0]).toBe('C');
+  });
+
+  it('real minor chords stay minor', () => {
+    expect(new Set(decodeChords(frames([[['C', 'D#', 'G'], 'C', 8]]), C_MINOR).labels)).toEqual(new Set(['Cm']));
+    expect(new Set(decodeChords(frames([[['C', 'D#', 'G', 'A#'], 'C', 8]]), C_MINOR).labels)).toEqual(new Set(['Cm7']));
+    // A weak but present minor third still counts.
+    const weakThird = frames([[['C', 'G'], 'C', 8]]);
+    for (let f = 0; f < 8; f++) weakThird.treble[f * 12 + 3] = 0.4;
+    expect(decodeChords(weakThird, C_MINOR).labels[0]).toBe('Cm');
+  });
+
+  it('weak frames (staccato chops) keep the current chord; a strong frame or a real change still switches', () => {
+    const chop = framesSal([[['C', 'E', 'G'], 'C', 4], [['G', 'B', 'D'], 'G', 1, 0.3], [['C', 'E', 'G'], 'C', 4]]);
+    expect(decodeChords(chop, null, V2).labels[4]).toBe('G');
+    expect(new Set(decodeChords(chop, null).labels)).toEqual(new Set(['C']));
+    const strong = framesSal([[['C', 'E', 'G'], 'C', 4], [['G', 'B', 'D'], 'G', 1], [['C', 'E', 'G'], 'C', 4]]);
+    expect(decodeChords(strong, null).labels[4]).toBe('G');
+    const change = framesSal([[['C', 'E', 'G'], 'C', 4], [['G', 'B', 'D'], 'G', 4]]);
+    expect(decodeChords(change, null).labels).toEqual(['C', 'C', 'C', 'C', 'G', 'G', 'G', 'G']);
+  });
+
+  it('emissionLogLik keeps the public vocabulary (power states are internal)', () => {
+    const { vocab } = emissionLogLik(frames([[['C', 'G'], 'C', 1]]));
+    expect(vocab).toEqual(chordStates('sevenths').map((s) => s.label));
+  });
+});

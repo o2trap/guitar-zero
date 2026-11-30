@@ -3,7 +3,11 @@
  * chroma frames. Pure functions (no WASM); the analyser feeds it frames from chroma.ts + beatSync.ts.
  *
  * Model (Chordino-like):
- *  - States: "N" + 12 roots x {maj, min, 7, maj7, m7} (or maj/min only).
+ *  - States: "N" + 12 roots x {maj, min, 7, maj7, m7} (or maj/min only), plus 12 internal power-chord
+ *    states (root + fifth, `powerChordPenalty`) that are reported as the major triad: a third-less
+ *    chord is "major" in the majmin convention, and without them it falls to whichever 3- or 4-note
+ *    chord the key prior or a stray note favours (C#5 -> C#m in a song estimated in C# minor,
+ *    B5 -> Gmaj7).
  *  - Emission score of chord c on frame f:
  *        s(c, f) = cos(treble_f, T_c) + bassWeight * bass(c, f) + qualityPrior(c)
  *    T_c = chord-note template where every note also contributes its first partials with geometric
@@ -11,12 +15,19 @@
  *    bass(c, f) = share of the bass chroma on the chord's root, with partial credit for the 3rd/5th
  *    (inversions such as F/A still resolve to F) and the 7th; qualityPrior slightly penalises 7th
  *    chords so a passing melody note doesn't turn every triad into a 7th.
- *    log p(f | c) = sharpness * s(c, f). "N" scores a constant; silent frames force "N".
+ *    log p(f | c) = sharpness * s(c, f). "N" scores a constant; silent frames force "N". On weak
+ *    frames (salience < `weakSalience`: staccato chops, decays) the chord scores are shrunk towards
+ *    their mean, so those frames follow the transition model (keep the chord) instead of voting.
  *  - Transitions: stay with probability exp(-dt / meanChordSeconds) for a frame lasting dt song
  *    seconds (strong self-transition => no chord flicker, short chords cost two transitions). A
  *    change goes to chord j with probability proportional to exp(keyPrior * diatonic(j, key)):
  *    diatonic chords of the estimated key (and common borrowed chords) are favoured, never forced.
- *  - Viterbi gives the jointly most likely label sequence.
+ *  - Viterbi gives the jointly most likely label sequence. Afterwards a decoded minor run whose mean
+ *    chroma has no third at all (`thirdlessMajor`) is reported as major.
+ *
+ * ANALYSIS_VERSION 3 defaults (power states, weak-frame carry, third-less runs -> major, m7 penalty
+ * 0.05, key prior 2) were chosen on GuitarSet players 00-02 with scripts/benchmark/tune-offline.mjs
+ * and checked on held-out players 03-05; see docs/BENCHMARK.md "Offline tuning".
  */
 
 export type Quality = '' | 'm' | '7' | 'maj7' | 'm7';
@@ -25,7 +36,11 @@ export const TRIAD_QUALITIES: readonly Quality[] = ['', 'm'];
 
 export const NOTE_NAMES_SHARP = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'] as const;
 
-const INTERVALS: Record<Quality, number[]> = {
+/** Qualities the decoder has states for: the vocabulary plus internal power chords ("5", root + fifth). */
+export type StateQuality = Quality | '5';
+
+const INTERVALS: Record<StateQuality, number[]> = {
+  '5': [0, 7],
   '': [0, 4, 7],
   m: [0, 3, 7],
   '7': [0, 4, 7, 10],
@@ -37,6 +52,22 @@ export interface ChordState {
   label: string;
   root: number; // -1 for N
   quality: Quality | null;
+}
+
+/** A decoder state; power-chord states ('5') carry the major triad's label. */
+interface ModelState {
+  label: string;
+  root: number;
+  quality: StateQuality | null;
+}
+
+/** Decoder states: the vocabulary, plus 12 power-chord states when enabled. */
+function modelStates(o: ChordModelOptions): ModelState[] {
+  const out: ModelState[] = chordStates(o.vocabulary);
+  if (o.powerChordPenalty !== null) {
+    for (let r = 0; r < 12; r++) out.push({ label: NOTE_NAMES_SHARP[r], root: r, quality: '5' });
+  }
+  return out;
 }
 
 export interface Key {
@@ -70,6 +101,29 @@ export interface ChordModelOptions {
   keyEmission: number;
   /** Decode with Viterbi (else frame-wise argmax). */
   viterbi: boolean;
+  /** Score penalty for maj7 / m7 chords; defaults to `seventhPenalty` when undefined. */
+  maj7Penalty?: number;
+  m7Penalty?: number;
+  /** Bass credit for the chord's third / fifth (inversions), relative to 1 for the root. */
+  bassThird: number;
+  bassFifth: number;
+  /**
+   * Power-chord states (root + fifth, no third) with this score penalty; null = none. They are
+   * reported as the major triad (a third-less chord is "major" in the majmin reduction).
+   */
+  powerChordPenalty: number | null;
+  /**
+   * Frames whose salience is below this get their chord-score differences scaled down by
+   * salience / weakSalience (0 = off): weak frames (chops, decays) then follow the transition
+   * model, i.e. carry the surrounding chord, instead of voting for whatever residue they hold.
+   */
+  weakSalience: number;
+  /**
+   * Third-less runs: a decoded minor run (m, m7) whose mean treble chroma has its third
+   * (max of b3 and 3) below this fraction of max(root, fifth) is reported as major (m -> "", m7 -> 7):
+   * a power chord / open fifth has no minor third, and the majmin convention calls it major. 0 = off.
+   */
+  thirdlessMajor: number;
 }
 
 export const DEFAULT_CHORD_MODEL: ChordModelOptions = {
@@ -78,13 +132,19 @@ export const DEFAULT_CHORD_MODEL: ChordModelOptions = {
   bassWeight: 0.5,
   sharpness: 14,
   seventhPenalty: 0.03,
-  keyPrior: 1,
+  m7Penalty: 0.05,
+  keyPrior: 2,
   meanChordSeconds: 2.5,
   noChordScore: 0.35,
   lowSalienceBonus: 0.5,
   lowSalience: 0.1,
   keyEmission: 0,
   viterbi: true,
+  bassThird: 0.35,
+  bassFifth: 0.35,
+  powerChordPenalty: 0.1,
+  weakSalience: 0.7,
+  thirdlessMajor: 0.1,
 };
 
 export function chordStates(vocabulary: ChordModelOptions['vocabulary']): ChordState[] {
@@ -95,7 +155,7 @@ export function chordStates(vocabulary: ChordModelOptions['vocabulary']): ChordS
 }
 
 /** 12-bin template (C = 0), unit L2 norm. */
-export function chordTemplate(root: number, quality: Quality, harmonicDecay: number): Float32Array {
+export function chordTemplate(root: number, quality: StateQuality, harmonicDecay: number): Float32Array {
   const t = new Float32Array(12);
   // Partials 1..4 of each chord note: unison, octave, octave+fifth, two octaves.
   const partialPc = [0, 0, 7, 0];
@@ -114,14 +174,22 @@ export function chordTemplate(root: number, quality: Quality, harmonicDecay: num
 }
 
 /** Bass weights for a chord: root 1, 5th / 3rd partial credit (inversions), 7th a little. */
-function bassProfile(root: number, quality: Quality): Float32Array {
+function bassProfile(root: number, quality: StateQuality, o: ChordModelOptions): Float32Array {
   const w = new Float32Array(12);
   const iv = INTERVALS[quality];
-  w[(root + iv[1]) % 12] = 0.35; // third
-  w[(root + 7) % 12] = 0.35; // fifth
+  if (quality !== '5') w[(root + iv[1]) % 12] = o.bassThird; // third
+  w[(root + 7) % 12] = o.bassFifth; // fifth
   if (iv.length > 3) w[(root + iv[3]) % 12] = 0.2; // seventh
   w[root] = 1;
   return w;
+}
+
+function qualityPenalty(q: StateQuality | null, o: ChordModelOptions): number {
+  if (q === '7') return o.seventhPenalty;
+  if (q === 'maj7') return o.maj7Penalty ?? o.seventhPenalty;
+  if (q === 'm7') return o.m7Penalty ?? o.seventhPenalty;
+  if (q === '5') return o.powerChordPenalty ?? 0;
+  return 0;
 }
 
 const MAJOR_SCALE = [0, 2, 4, 5, 7, 9, 11];
@@ -133,7 +201,7 @@ const MINOR_SCALE = [0, 2, 3, 5, 7, 8, 10, 11];
  * key's scale, 0.4 with exactly one outside (secondary dominants such as D7 in C, borrowed iv/bVII
  * in rock and blues), 0 otherwise.
  */
-export function diatonicWeight(root: number, quality: Quality, key: Key): number {
+export function diatonicWeight(root: number, quality: StateQuality, key: Key): number {
   const scale = key.minor ? MINOR_SCALE : MAJOR_SCALE;
   let outside = 0;
   for (const iv of INTERVALS[quality]) if (!scale.includes((root + iv - key.tonic + 24) % 12)) outside++;
@@ -163,14 +231,14 @@ export interface DecodeResult {
 }
 
 /** Emission log-likelihoods (n x S). */
-export function emissionScores(input: DecodeInput, states: ChordState[], o: ChordModelOptions, key: Key | null = null): Float32Array {
+export function emissionScores(input: DecodeInput, states: readonly ModelState[], o: ChordModelOptions, key: Key | null = null): Float32Array {
   const n = input.durations.length;
   const S = states.length;
   const templates = states.map((s) => (s.root < 0 ? null : chordTemplate(s.root, s.quality!, o.harmonicDecay)));
-  const bassW = states.map((s) => (s.root < 0 ? null : bassProfile(s.root, s.quality!)));
+  const bassW = states.map((s) => (s.root < 0 ? null : bassProfile(s.root, s.quality!, o)));
   const qPrior = states.map(
     (s) =>
-      (s.quality === '7' || s.quality === 'maj7' || s.quality === 'm7' ? -o.seventhPenalty : 0) +
+      -qualityPenalty(s.quality, o) +
       (key && s.root >= 0 ? o.keyEmission * key.strength * diatonicWeight(s.root, s.quality!, key) : 0),
   );
   const out = new Float32Array(n * S);
@@ -200,6 +268,7 @@ export function emissionScores(input: DecodeInput, states: ChordState[], o: Chor
       nScore += o.lowSalienceBonus * Math.min(1, Math.max(0, 2 - x));
     }
     out[row] = o.sharpness * nScore;
+    let mean = 0;
     for (let s = 1; s < S; s++) {
       const T = templates[s]!;
       const B = bassW[s]!;
@@ -210,6 +279,13 @@ export function emissionScores(input: DecodeInput, states: ChordState[], o: Chor
         bsc += q[i] * B[i];
       }
       out[row + s] = o.sharpness * (cos + o.bassWeight * bsc + qPrior[s]);
+      mean += out[row + s];
+    }
+    if (o.weakSalience > 0 && input.salience && input.salience[f] < o.weakSalience && S > 1) {
+      // Weak frame: shrink the chord scores towards their mean (N keeps its own score).
+      const g = Math.max(0, input.salience[f] / o.weakSalience);
+      mean /= S - 1;
+      for (let s = 1; s < S; s++) out[row + s] = mean + g * (out[row + s] - mean);
     }
   }
   return out;
@@ -229,7 +305,7 @@ export function emissionLogLik(input: DecodeInput, options: Partial<ChordModelOp
 /** Decode a chord label per frame. */
 export function decodeChords(input: DecodeInput, key: Key | null, options: Partial<ChordModelOptions> = {}): DecodeResult {
   const o = { ...DEFAULT_CHORD_MODEL, ...options };
-  const states = chordStates(o.vocabulary);
+  const states = modelStates(o);
   const S = states.length;
   const n = input.durations.length;
   const em = emissionScores(input, states, o, key);
@@ -311,7 +387,48 @@ export function decodeChords(input: DecodeInput, key: Key | null, options: Parti
     labels[f] = states[path[f]].label;
     confidence[f] = conf(f, path[f]);
   }
+  if (o.thirdlessMajor > 0) relabelThirdless(input, states, path, labels, o.thirdlessMajor);
   return { labels, confidence };
+}
+
+/** Major label for a minor state: "Am" -> "A", "Am7" -> "A7". */
+function majorOf(st: ModelState): string {
+  return NOTE_NAMES_SHARP[st.root] + (st.quality === 'm7' ? '7' : '');
+}
+
+/**
+ * Third-less minor runs -> major (see `ChordModelOptions.thirdlessMajor`). The run's evidence is the
+ * mean of its non-silent frames' L2-normalised treble chroma.
+ */
+function relabelThirdless(input: DecodeInput, states: readonly ModelState[], path: Int32Array, labels: string[], ratio: number): void {
+  const n = path.length;
+  const m = new Float64Array(12);
+  for (let a = 0; a < n; ) {
+    let b = a + 1;
+    while (b < n && path[b] === path[a]) b++;
+    const st = states[path[a]];
+    if (st.quality === 'm' || st.quality === 'm7') {
+      m.fill(0);
+      let frames = 0;
+      for (let f = a; f < b; f++) {
+        if (input.silent[f]) continue;
+        let tn = 0;
+        for (let i = 0; i < 12; i++) tn += input.treble[f * 12 + i] ** 2;
+        tn = Math.sqrt(tn);
+        if (!(tn > 0)) continue;
+        for (let i = 0; i < 12; i++) m[i] += input.treble[f * 12 + i] / tn;
+        frames++;
+      }
+      const r = st.root;
+      const anchor = Math.max(m[r], m[(r + 7) % 12]);
+      const third = Math.max(m[(r + 3) % 12], m[(r + 4) % 12]);
+      if (frames > 0 && anchor > 0 && third < ratio * anchor) {
+        const label = majorOf(st);
+        for (let f = a; f < b; f++) labels[f] = label;
+      }
+    }
+    a = b;
+  }
 }
 
 /* ---------------------------------------- key ------------------------------------------- */

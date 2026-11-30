@@ -187,6 +187,48 @@ compresses a little worse). That puts GuitarSet (about 90 min of comping) at rou
 base64 and AAM's 100 mixes at roughly 8–14 MB. `BENCH_DUMP_MAX_MB` (default 14) caps it: songs
 are dropped from the end, with a warning, if the dump would be larger.
 
+### Offline tuning
+
+`scripts/benchmark/tune-offline.mjs` re-decodes a feature dump with candidate chord-model options
+and prints the benchmark metrics (duration-weighted majmin, % of songs ≥ 80/70/50 %, mean majmin
+per style, segment ratio) per split. It decodes with the analyser's own frame decoder
+(`src/analysis/frameDecoder.ts`, the code `analyzeRaw` runs after the chroma), so a model change
+measured here is the change the app gets. It cannot re-run the front end (chroma, beats, silence
+gate): changes there have to be confirmed in CI.
+
+```sh
+node scripts/benchmark/tune-offline.mjs guitarset-features.json --check    # reproduce the CI run first
+node scripts/benchmark/tune-offline.mjs guitarset-features.json --ablate   # one row per change
+node scripts/benchmark/tune-offline.mjs guitarset-features.json --model '{"keyPrior":1}'
+node scripts/benchmark/tune-offline.mjs guitarset-features.json --search   # coordinate descent (TRAIN only)
+node scripts/benchmark/tune-offline.mjs guitarset-features.json --cv       # leave-one-TRAIN-player-out check of --search
+```
+
+- **Split by player**: GuitarSet players 00–02 are TRAIN, 03–05 are TEST
+  (`scripts/benchmark/offline.ts`). Choose parameters on TRAIN only; TEST is for reporting.
+- `--check` compares the re-decoded frame labels, keys and per-song scores with the dump. Do it
+  after every analyser change that could make the two disagree (on the ANALYSIS_VERSION 2 dump:
+  99.8 % identical frame labels, 180/180 keys, majmin 72.8 % vs 72.7 % in CI).
+- Keep the dump out of the repository (it is CC BY 4.0 data derived from the datasets).
+
+**How ANALYSIS_VERSION 3 was chosen.** `--cv` showed that a free search over all options does not
+transfer between guitarists (searching on two training players usually made the third worse), so
+only changes that raised the TRAIN score without lowering any single training player by more than
+0.3 pt were kept, one at a time: power-chord states reported as major, third-less minor runs
+reported as major, weak frames keeping the chord, `m7Penalty` 0.05 and `keyPrior` 2. On the
+ANALYSIS_VERSION 2 dump (performed reference):
+
+| | majmin TRAIN | majmin TEST | majmin all | songs ≥ 80 / 70 / 50 % (all) |
+|---|---:|---:|---:|---:|
+| v2 | 79.3 % | 66.1 % | 72.8 % | 47.2 / 57.8 / 78.3 % |
+| v3 | 84.6 % | 67.5 % | 76.2 % | 53.9 / 63.3 / 82.8 % |
+
+Most of the gain is rock and funk taken with power chords (C#5, which the references count as
+major, used to come out minor whenever the key estimate was minor). The held-out players comp with
+many more 7th and extended chords, and that, not chord fragmentation, is where most of the
+remaining TEST error is (root confusions between a 7th chord and the triad it contains).
+Synthetic suite (`scripts/eval-chords.mjs`): majmin 90.5 → 90.4 %, sevenths 80.5 → 79.9 %.
+
 ### Gate
 
 Leave `BENCH_MIN_MAJMIN` unset and the job only reports. Set it (workflow input `min_majmin`,
