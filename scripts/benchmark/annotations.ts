@@ -220,6 +220,9 @@ export function parseArff(text: string): Arff {
   let dataLineCount = 0;
   let relation = '';
   let inData = false;
+  let sawDataKeyword = false;
+  /** Non-keyword lines seen before any @DATA line (some writers omit @DATA entirely). */
+  const orphans: string[] = [];
   const addData = (line: string) => {
     const body = stripComment(line);
     if (!body) return;
@@ -235,7 +238,10 @@ export function parseArff(text: string): Arff {
       continue;
     }
     const kw = KEYWORD_RE.exec(line);
-    if (!kw) continue;
+    if (!kw) {
+      if (attributes.length) orphans.push(line);
+      continue;
+    }
     const word = kw[1].toLowerCase();
     const rest = kw[2].trim();
     if (word === 'relation') relation = rest.replace(/^['"]|['"]$/g, '');
@@ -247,15 +253,30 @@ export function parseArff(text: string): Arff {
       attributes.push({ name, type: typeText.startsWith('{') ? 'nominal' : typeText.split(/\s+/)[0].toLowerCase() });
     } else {
       inData = true;
+      sawDataKeyword = word === 'data';
       if (rest) addData(rest);
     }
   }
   if (!attributes.length) throw new Error('ARFF: no @attribute lines (is this an ARFF file?)');
+  // No @DATA marker: treat the rows that followed the attributes as data.
+  if (!sawDataKeyword && !rows.length) for (const line of orphans) addData(line);
   return { relation, attributes, rows, dataLineCount, firstDataLines };
 }
 
 /** The first `n` @DATA lines of an ARFF text, verbatim (for logs; works even if parsing fails). */
 export function arffDataPreview(text: string, n = 5): string[] {
+  const out = arffDataPreviewStrict(text, n);
+  if (out.length) return out;
+  // No @DATA marker: show the first non-header lines instead.
+  return text
+    .replace(/^\uFEFF/, '')
+    .split(/\r\n|\r|\n/)
+    .map((l) => l.trim())
+    .filter((l) => l && !KEYWORD_RE.test(l))
+    .slice(0, n);
+}
+
+function arffDataPreviewStrict(text: string, n: number): string[] {
   const out: string[] = [];
   let inData = false;
   for (const raw of text.replace(/^\uFEFF/, '').split(/\r\n|\r|\n/)) {
