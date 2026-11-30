@@ -23,6 +23,8 @@
   --grade-c: #c9a3ff;
 
   --font-display: 'Orbitron', 'Exo 2', system-ui, sans-serif;
+  /* Orbitron's zero is slashed, which reads as a broken glyph in scores. Numbers use Exo 2. */
+  --font-numeric: 'Exo 2', system-ui, sans-serif;
   --font-body: 'Exo 2', system-ui, -apple-system, 'Segoe UI', sans-serif;
 
   --radius: 14px;

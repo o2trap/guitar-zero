@@ -1,13 +1,18 @@
 /**
- * PlayEngine — owns audio playback, the song clock, scoring and the highway
- * for one run. Framework-free; the React layer subscribes via callbacks and
+ * PlayEngine — drives one run: song time (from a Transport), scoring and the
+ * highway. Framework-free; the React layer subscribes via callbacks and
  * forwards input. Per-frame values go straight to CSS variables on `root`.
+ *
+ * The Transport decides where time comes from: Web Audio for files
+ * (BufferTransport) or the YouTube player + VideoClock (YouTubeTransport).
  */
 import { sfx } from '../../audio/sfx';
 import type { Judgement, LevelChart, ScoreSummary } from '../../types';
 import { pulseFromPhase } from '../../ui/beat';
 import type { RegisterResult } from '../../game/scoring';
-import { GameSession, Highway3D, SongClock, type Judged } from './gameBridge';
+import { GameSession, Highway3D, type Judged } from './gameBridge';
+import { stepRate } from './rates';
+import type { Transport } from './transport';
 import {
   applyLatency,
   beatPhaseAt,
@@ -20,7 +25,8 @@ import {
   type LoopRegion,
 } from './timing';
 
-export type EngineState = 'countin' | 'playing' | 'paused' | 'resuming' | 'finished';
+/** `waiting` = the media stalled (YouTube ad / buffering): the game clock is frozen until it plays again. */
+export type EngineState = 'countin' | 'playing' | 'paused' | 'resuming' | 'waiting' | 'finished';
 
 export interface HudState {
   score: number;
@@ -40,6 +46,9 @@ export interface PracticeState {
   loop: LoopRegion;
   /** True once speed < 100% or a loop was used: no best score is saved. */
   practice: boolean;
+  /** Rates on offer (null = any 5% step) and whether slow rates keep the pitch. */
+  rates: readonly number[] | null;
+  pitchPreserved: boolean;
 }
 
 export interface EngineCallbacks {
@@ -52,8 +61,8 @@ export interface EngineCallbacks {
 }
 
 export interface EngineOptions {
-  ctx: AudioContext;
-  buffer: AudioBuffer;
+  /** Owned by the engine from here on (disposed with it). */
+  transport: Transport;
   /** Pre-built level: `chords` drive the diagrams, `strums` are scored. */
   level: LevelChart;
   beats: number[];
@@ -64,23 +73,31 @@ export interface EngineOptions {
   colorBlind: boolean;
   reducedMotion: boolean;
   theme: string;
-  musicVolume: number;
   latencyOffsetMs: number;
   callbacks: EngineCallbacks;
 }
 
 /** Real seconds of 3-2-1 before the song / after a resume. */
 const COUNT_IN = 3;
+/** Shorter count back in after the media stalled (ad / buffering). */
+const STALL_COUNT_IN = 2;
+/** A stall must last this long (ms) before the game freezes (rides out tiny hiccups). */
+const STALL_GRACE_MS = 350;
+/** After a loop jump, ignore the loop end briefly (the video reports the old time for a frame or two). */
+const LOOP_GUARD_MS = 500;
 
 export class PlayEngine {
   private readonly o: EngineOptions;
-  private readonly clock: SongClock;
+  private readonly t: Transport;
   private readonly session: GameSession;
   private readonly highway: Highway3D | null = null;
-  private readonly gain: GainNode;
   private readonly times: number[];
-  private src: AudioBufferSourceNode | null = null;
+  private readonly offEnded: () => void;
   private raf = 0;
+  /** performance.now() when a wall-clock count-in ends (transports without lead-in); 0 = none. */
+  private countEnd = 0;
+  private stallSince = 0;
+  private loopGuardUntil = 0;
   private state: EngineState = 'countin';
   private pausedAt = 0;
   private resumeAt = 0;
@@ -99,11 +116,12 @@ export class PlayEngine {
     this.latencyMs = o.latencyOffsetMs;
     this.times = o.level.chords.map((e) => e.time);
     this.beatPeriod = o.bpm > 0 && Number.isFinite(o.bpm) ? 60 / o.bpm : 0.5;
-    this.clock = new SongClock(o.ctx);
+    this.t = o.transport;
+    this.speed = this.t.rate;
     this.session = new GameSession(o.level);
-    this.gain = o.ctx.createGain();
-    this.gain.gain.value = o.musicVolume;
-    this.gain.connect(o.ctx.destination);
+    this.offEnded = this.t.onEnded(() => {
+      if (this.state === 'playing' || this.state === 'waiting') this.finish();
+    });
     if (o.canvas) {
       const hw = new Highway3D(o.canvas, { colorBlind: o.colorBlind, reducedMotion: o.reducedMotion, theme: o.theme });
       if (hw.available) {
@@ -116,8 +134,14 @@ export class PlayEngine {
 
   /** Begin with a count-in: the highway scrolls in while 3-2-1 plays. */
   start(): void {
-    if (this.o.ctx.state === 'suspended') void this.o.ctx.resume().catch(() => undefined);
-    this.playFrom(-COUNT_IN * this.speed);
+    if (this.t.leadIn) {
+      this.t.play(-COUNT_IN * this.speed);
+    } else {
+      // Video: hold it paused at 0 while the highway scrolls in, then play.
+      this.t.pause();
+      this.t.seek(0);
+      this.countEnd = performance.now() + COUNT_IN * 1000;
+    }
     this.setState('countin');
     this.raf = requestAnimationFrame(this.frame);
   }
@@ -132,35 +156,18 @@ export class PlayEngine {
     this.o.callbacks.onState(s);
   }
 
-  /** (Re)start audio + clock at song time `t` (negative = silent lead-in). */
-  private playFrom(t: number): void {
-    this.stopAudio();
-    const { ctx, buffer } = this.o;
-    this.clock.start(t, this.speed);
-    if (t >= buffer.duration) return;
-    const src = ctx.createBufferSource();
-    src.buffer = buffer;
-    src.playbackRate.value = this.speed;
-    src.connect(this.gain);
-    const now = ctx.currentTime;
-    if (t >= 0) src.start(now, t);
-    else src.start(now + -t / this.speed, 0);
-    this.src = src;
-  }
-
-  private stopAudio(): void {
-    if (!this.src) return;
-    try {
-      this.src.stop();
-    } catch {
-      /* not started */
-    }
-    this.src.disconnect();
-    this.src = null;
-  }
-
   private songTime(): number {
-    return this.state === 'paused' || this.state === 'resuming' || this.state === 'finished' ? this.pausedAt : this.clock.now();
+    switch (this.state) {
+      case 'paused':
+      case 'resuming':
+      case 'waiting':
+      case 'finished':
+        return this.pausedAt;
+      case 'countin':
+        if (this.countEnd > 0) return (-Math.max(0, this.countEnd - performance.now()) / 1000) * this.speed;
+        break;
+    }
+    return this.t.now();
   }
 
   private frame = (now: number): void => {
@@ -177,27 +184,54 @@ export class PlayEngine {
       this.setCountdown(countdownDigit(left + 0.0001, 0) ?? null);
       if (left <= 0) {
         this.setCountdown(null);
-        this.playFrom(this.pausedAt);
+        this.stallSince = 0;
+        this.t.play(this.pausedAt);
         this.setState('playing');
+      }
+      return;
+    }
+    if (this.state === 'waiting') {
+      // Let the ad / buffering run its course; once the video moves again,
+      // hold it and count back in from where the game froze.
+      if (!this.t.stalled) {
+        this.t.pause();
+        this.resumeAt = now + STALL_COUNT_IN * 1000;
+        this.setState('resuming');
       }
       return;
     }
     if (this.state !== 'countin' && this.state !== 'playing') return;
 
     if (this.state === 'countin') {
+      if (this.countEnd > 0 && now >= this.countEnd) {
+        this.countEnd = 0;
+        this.t.play(0);
+      }
       this.setCountdown(countdownDigit(-t / this.speed));
-      if (t >= 0) this.setState('playing');
+      if (t >= 0 && this.countEnd === 0) this.setState('playing');
     } else if (this.countdown !== null) {
       this.setCountdown(countdownDigit(-t / this.speed));
     }
 
+    if (this.state === 'playing' && this.t.stalled) {
+      if (!this.stallSince) this.stallSince = now;
+      else if (now - this.stallSince >= STALL_GRACE_MS) {
+        this.pausedAt = Math.max(0, t);
+        this.stallSince = 0;
+        this.setCountdown(null);
+        this.setState('waiting');
+        return;
+      }
+    } else this.stallSince = 0;
+
     for (const j of this.session.advance(t)) this.feedback(j);
 
-    const jump = loopJumpTarget(this.loop, t);
+    const jump = now >= this.loopGuardUntil ? loopJumpTarget(this.loop, t) : null;
     if (jump !== null) {
       this.session.rearmFrom(jump);
       this.highway?.resetJudgements();
-      this.playFrom(jump);
+      this.t.seek(jump);
+      this.loopGuardUntil = now + LOOP_GUARD_MS;
     } else if (t >= this.o.duration + 0.4) {
       this.finish();
       return;
@@ -264,7 +298,7 @@ export class PlayEngine {
   /** Player strummed. `eventTimeStamp` = DOM event.timeStamp, used to back-date the input. */
   strum(eventTimeStamp?: number): void {
     if (this.state !== 'playing' && this.state !== 'countin') return;
-    const raw = inputSongTime(this.clock.now(), performance.now(), eventTimeStamp, this.speed);
+    const raw = inputSongTime(this.songTime(), performance.now(), eventTimeStamp, this.speed);
     const j = this.session.strum(applyLatency(raw, this.latencyMs, this.speed));
     if (j) this.feedback(j);
     else sfx.play('click', 0.25);
@@ -282,23 +316,24 @@ export class PlayEngine {
 
   pause(): void {
     if (this.state === 'paused' || this.state === 'finished') return;
-    if (this.state !== 'resuming') this.pausedAt = Math.max(0, this.clock.now());
-    this.clock.pause();
-    this.stopAudio();
+    // 'resuming' / 'waiting' already hold the frozen position.
+    if (this.state === 'playing' || this.state === 'countin') this.pausedAt = Math.max(0, this.songTime());
+    this.countEnd = 0;
+    this.stallSince = 0;
+    this.t.pause();
     this.setCountdown(null);
     this.setState('paused');
   }
 
   resume(): void {
     if (this.state !== 'paused') return;
-    if (this.o.ctx.state === 'suspended') void this.o.ctx.resume().catch(() => undefined);
     this.resumeAt = performance.now() + COUNT_IN * 1000;
     this.setState('resuming');
   }
 
   private finish(): void {
-    this.pausedAt = this.clock.now();
-    this.stopAudio();
+    this.pausedAt = this.t.now();
+    this.t.pause();
     this.setState('finished');
     for (const j of this.session.finish()) this.highway?.markJudged(j.index, j.judgement);
     this.o.callbacks.onFinish(this.session.summary(), this.practice);
@@ -307,23 +342,28 @@ export class PlayEngine {
   // ---------- practice ----------
 
   private emitPractice(): void {
-    this.o.callbacks.onPractice({ speed: this.speed, loop: { ...this.loop }, practice: this.practice });
+    this.o.callbacks.onPractice(this.practiceState());
   }
 
+  practiceState(): PracticeState {
+    return { speed: this.speed, loop: { ...this.loop }, practice: this.practice, rates: this.t.rates, pitchPreserved: this.t.pitchPreserved };
+  }
+
+  /** Request a practice speed (0.5–1). The transport may snap it (YouTube); the HUD shows the real rate. */
   setSpeed(r: number): void {
-    const s = Math.min(1, Math.max(0.5, Math.round(r * 100) / 100));
-    if (s === this.speed) return;
-    if (s < 1) this.practice = true;
-    const running = this.state === 'playing' || this.state === 'countin';
-    const t = this.clock.now();
-    this.speed = s;
-    if (running) {
-      // Restart the source at the heard position; SongClock re-anchors.
-      this.playFrom(t);
-    } else {
-      this.clock.setRate(s);
+    const req = Math.min(1, Math.max(0.5, Math.round(r * 100) / 100));
+    if (req === this.speed) return;
+    const s = this.t.setRate(req);
+    if (s !== this.speed) {
+      if (s < 1) this.practice = true;
+      this.speed = s;
     }
     this.emitPractice();
+  }
+
+  /** One step slower / faster through the rates the transport offers. */
+  stepSpeed(delta: -1 | 1): void {
+    this.setSpeed(stepRate(this.speed, delta, this.t.rates));
   }
 
   getSpeed(): number {
@@ -362,7 +402,7 @@ export class PlayEngine {
   }
 
   setMusicVolume(v: number): void {
-    this.gain.gain.setTargetAtTime(Math.min(1, Math.max(0, v)), this.o.ctx.currentTime, 0.02);
+    this.t.setVolume(v);
   }
 
   setLatency(ms: number): void {
@@ -371,9 +411,8 @@ export class PlayEngine {
 
   dispose(): void {
     cancelAnimationFrame(this.raf);
-    this.stopAudio();
-    this.clock.pause();
-    this.gain.disconnect();
+    this.offEnded();
+    this.t.dispose();
     this.highway?.dispose();
   }
 }

@@ -2,7 +2,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import essentiaPkg from 'essentia.js';
 import type { AnalysisProgress, ChordEvent } from '../types';
 import type { EssentiaInstance, EssentiaWASMModule } from './essentiaTypes';
-import { ANALYSIS_VERSION, analyzeSamples } from './essentiaAnalyzer';
+import { ANALYSIS_VERSION, analyzeRaw, analyzeSamples } from './essentiaAnalyzer';
 import { clickTrack, strummedProgression } from './testSynth';
 
 let essentia: EssentiaInstance;
@@ -112,5 +112,28 @@ describe('analyzeSamples (synthetic audio)', () => {
     expect(tiny.chords).toEqual([]);
     expect(tiny.levels.pro).toEqual({ difficulty: 'pro', chords: [], strums: [] });
     expect(tiny.beat.confidence).toBe(0);
+  });
+
+  it('timeScale 2: 2x-speed audio (same pitch) keeps chords, reports audio seconds, tempo in range', () => {
+    // A song with 2 s chords and strums every 0.5 s, captured at 2x: 1 s chords, strums every 0.25 s.
+    const sr = 44100;
+    const x = strummedProgression(['C', 'G', 'Am', 'F', 'C', 'G', 'Am', 'F'], {
+      sampleRate: sr,
+      chordSeconds: 1,
+      strumRate: 4,
+      noise: 0.02,
+    });
+    const raw = analyzeRaw(essentia, wasm, x, sr, undefined, { timeScale: 2 });
+    expect(raw).not.toHaveProperty('levels');
+    expect(raw.duration).toBeCloseTo(8, 5);
+    expectWellFormed(raw.chords, raw.duration);
+    const evs = chordsOnly(raw.chords);
+    expect(evs.map((e) => e.chord)).toEqual(['C', 'G', 'Am', 'F', 'C', 'G', 'Am', 'F']);
+    // Boundaries within 0.25 s of SONG time = 0.125 s of audio.
+    for (let i = 1; i < evs.length; i++) expect(Math.abs(evs[i].time - i)).toBeLessThanOrEqual(0.125);
+    // Beats are in audio seconds: song tempo is 120 bpm (strums every 0.5 s) -> 240 bpm of audio,
+    // or an octave of it.
+    const ibi = raw.beat.beats.slice(1).map((b, i) => b - raw.beat.beats[i]).sort((a, b) => a - b)[raw.beat.beats.length >> 1];
+    expect([0.125, 0.25, 0.5].some((v) => Math.abs(ibi - v) < 0.03)).toBe(true);
   });
 });

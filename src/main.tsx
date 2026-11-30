@@ -27,8 +27,22 @@ if (import.meta.env.PROD && 'serviceWorker' in navigator) {
   });
 }
 
-createRoot(document.getElementById('root')!).render(
-  <StrictMode>
-    <App />
-  </StrictMode>,
-);
+function render() {
+  createRoot(document.getElementById('root')!).render(
+    <StrictMode>
+      <App />
+    </StrictMode>,
+  );
+}
+
+// Dev-only YouTube fakes (`?mock-youtube`). `import.meta.env.DEV` is false in
+// production builds, so this branch and the mock module are dropped entirely.
+const mockYouTube = import.meta.env.DEV ? new URLSearchParams(location.search).get('mock-youtube') : null;
+if (import.meta.env.DEV && mockYouTube !== null) {
+  void import('./screens/youtube/devMock')
+    .then((m) => m.installYouTubeMock(mockYouTube))
+    .catch((err: unknown) => console.error('YouTube mock failed to load', err))
+    .finally(render);
+} else {
+  render();
+}

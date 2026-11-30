@@ -3,7 +3,10 @@
  * stays responsive; one worker per call, terminated when done.
  */
 import type { AnalysisProgress, Chart } from '../types';
+import type { RawAnalysis } from './essentiaAnalyzer';
 import type { AnalysisResponse, AnalyzeRequest } from './messages';
+
+export type { RawAnalysis } from './essentiaAnalyzer';
 
 export type AnalysisInput = AudioBuffer | { samples: Float32Array; sampleRate: number };
 
@@ -63,8 +66,41 @@ export function analyzeAudio(
   onProgress?: (p: AnalysisProgress) => void,
   options: AnalyzeAudioOptions = {},
 ): Promise<Chart> {
-  return new Promise<Chart>((resolve, reject) => {
-    const { signal } = options;
+  return runWorker(input, undefined, onProgress, options.signal, (msg) =>
+    msg.type === 'result' ? { value: msg.chart } : null,
+  );
+}
+
+export interface AnalyzeAudioRawOptions extends AnalyzeAudioOptions {
+  /**
+   * Song seconds per audio second (2 = audio captured at 2x speed, pitch preserved). Duration
+   * thresholds are interpreted in song time. Default 1.
+   */
+  timeScale?: number;
+}
+
+/**
+ * Analyse audio without building levels: chords + beats in seconds of the INPUT audio (not song
+ * time when `timeScale` != 1). Used by the YouTube quick scan, which maps times itself.
+ */
+export function analyzeAudioRaw(
+  input: AnalysisInput,
+  onProgress?: (p: AnalysisProgress) => void,
+  options: AnalyzeAudioRawOptions = {},
+): Promise<RawAnalysis> {
+  return runWorker(input, { raw: true, timeScale: options.timeScale }, onProgress, options.signal, (msg) =>
+    msg.type === 'raw-result' ? { value: msg.result } : null,
+  );
+}
+
+function runWorker<T>(
+  input: AnalysisInput,
+  requestOptions: AnalyzeRequest['options'],
+  onProgress: ((p: AnalysisProgress) => void) | undefined,
+  signal: AbortSignal | undefined,
+  pick: (msg: AnalysisResponse) => { value: T } | null,
+): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
     if (signal?.aborted) {
       reject(abortError());
       return;
@@ -92,12 +128,17 @@ export function analyzeAudio(
       const msg = ev.data;
       if (msg.type === 'progress') {
         onProgress?.({ stage: msg.stage, progress: msg.progress });
-      } else if (msg.type === 'result') {
-        cleanup();
-        resolve(msg.chart);
-      } else if (msg.type === 'error') {
+        return;
+      }
+      if (msg.type === 'error') {
         cleanup();
         reject(new Error(msg.message));
+        return;
+      }
+      const picked = pick(msg);
+      if (picked) {
+        cleanup();
+        resolve(picked.value);
       }
     };
     worker.onerror = (ev: ErrorEvent) => {
@@ -111,6 +152,7 @@ export function analyzeAudio(
     };
 
     const req: AnalyzeRequest = { type: 'analyze', samples, sampleRate };
+    if (requestOptions) req.options = requestOptions;
     worker.postMessage(req, [samples.buffer]);
   });
 }
