@@ -5,3 +5,7 @@ coverage
 .DS_Store
 .env*
 .vercel
+
+# Local chord-eval material (never commit recordings or annotations)
+eval-local/
+*.lab
