@@ -14,8 +14,8 @@ import type { AnalysisProgress } from '../types';
 const ctx = self as unknown as DedicatedWorkerGlobalScope;
 let essentia: EssentiaInstance | null = null;
 
-function post(msg: AnalysisResponse): void {
-  ctx.postMessage(msg);
+function post(msg: AnalysisResponse, transfer: Transferable[] = []): void {
+  ctx.postMessage(msg, transfer);
 }
 
 ctx.onmessage = (ev: MessageEvent<AnalyzeRequest>) => {
@@ -28,8 +28,11 @@ ctx.onmessage = (ev: MessageEvent<AnalyzeRequest>) => {
     const onProgress = (p: AnalysisProgress) => post({ type: 'progress', ...p });
     const opts = { timeScale: msg.options?.timeScale };
     if (msg.options?.raw) {
-      const result = analyzeRaw(essentia, EssentiaWASM as EssentiaWASMModule, msg.samples, msg.sampleRate, onProgress, opts);
-      post({ type: 'raw-result', result });
+      const result = analyzeRaw(essentia, EssentiaWASM as EssentiaWASMModule, msg.samples, msg.sampleRate, onProgress, {
+        ...opts,
+        includeScores: msg.options.includeScores === true,
+      });
+      post({ type: 'raw-result', result }, result.scores ? [result.scores.logLik.buffer as ArrayBuffer] : []);
     } else {
       const chart = analyzeSamples(essentia, EssentiaWASM as EssentiaWASMModule, msg.samples, msg.sampleRate, onProgress, opts);
       post({ type: 'result', chart });

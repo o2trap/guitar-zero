@@ -16,8 +16,8 @@
  *  4. Global tuning from the phase of the energy distribution over the 3 bins of each semitone
  *     (same estimator as NNLS Chroma's `meanTuning`), e.g. -0.35 semitones for a band tuned 35
  *     cents flat. Every later stage reads the spectrum shifted by that amount.
- *  5. Spectral whitening: subtract the running mean and divide by the running standard deviation
- *     over one octave of log bins (broadband noise -> ~0, partials stay positive).
+ *  5. Optional spectral whitening (off by default: it cost accuracy on dense voicings): subtract the
+ *     running mean and divide by the running standard deviation over one octave of log bins.
  *  6. Semitone spectrum (84 notes, MIDI 21..104) and, optionally, approximate note transcription
  *     by non-negative least squares against a dictionary of harmonic note profiles (partial h has
  *     amplitude SPECTRAL_SHAPE^(h-1)), solved with multiplicative updates. This moves harmonic energy
@@ -25,7 +25,8 @@
  *  7. Treble chroma (mid-range window) and bass chroma (low-range window), 12 bins each, C = 0.
  *
  * All buffers are plain typed arrays; WASM vectors are deleted right after each frame, so memory is
- * bounded by the log spectrogram (256 floats per frame: ~8 MB for a 6-minute song at hop 2048).
+ * bounded by the log spectrogram (256 floats per frame: ~4 MB for a 6-minute song at hop 4096,
+ * plus the same again transiently for the HPSS median).
  */
 import type { EssentiaInstance } from './essentiaTypes';
 
@@ -43,14 +44,16 @@ const N_PARTIALS = 20;
 const NNLS_ITERATIONS = 40;
 
 export interface ChromaOptions {
-  /** Hop between frames in samples. Default 2048. */
+  /** Hop between frames in samples. Default 4096 (same accuracy as 2048 on the eval suite, half the FFT cost). */
   hopSize?: number;
   /** Harmonic/percussive separation before chroma. Default true. */
   hpss?: boolean;
   /** NNLS note transcription (else linear semitone mapping). Default true. */
   nnls?: boolean;
-  /** Spectral whitening strength 0..1. Default 1. */
+  /** Spectral whitening strength 0..1. Default 0 (off: it lost 6 points of 7th-chord accuracy on the eval suite, dense voicings get flattened). */
   whitening?: number;
+  /** Whitening running-window radius in semitones. Default 6. */
+  whiteningRadius?: number;
   /** Estimate and correct global tuning. Default true. */
   tuning?: boolean;
   /** HPSS median-filter radius in seconds of audio (time direction). Default 0.4. */
@@ -288,7 +291,7 @@ export function computeChroma(
   progress?: (f: number) => void,
 ): ChromaResult {
   const N = CHROMA_FRAME_SIZE;
-  const hop = options.hopSize ?? 2048;
+  const hop = options.hopSize ?? 4096;
   const nFrames = Math.floor(x.length / hop) + 1;
   const kernel = logFreqKernel(N, sampleRate);
   const hann = new Float32Array(N);
@@ -369,7 +372,7 @@ export function computeChroma(
   }
 
   // 5-7. Per frame: tuned semitone spectrum (whitened), NNLS, chroma.
-  const whitening = options.whitening ?? 1;
+  const whitening = options.whitening ?? 0;
   const useNnls = options.nnls ?? true;
   const { treble: tw, bass: bw } = chromaWindows();
   const treble = new Float32Array(nFrames * 12);
@@ -380,7 +383,7 @@ export function computeChroma(
   const notes = new Float32Array(N_SEMITONES);
   const scratch = new Float32Array(N_SEMITONES);
   const shift = tuning * BINS_PER_SEMITONE; // in log bins
-  const win = BINS_PER_SEMITONE * 6; // +-half an octave running window
+  const win = Math.round(BINS_PER_SEMITONE * (options.whiteningRadius ?? 6)); // running window radius in log bins
   const pcOf = (s: number) => (SEMITONE_MIDI0 + s) % 12;
   const cs = new Float64Array(N_LOG_BINS + 1);
   const cs2 = new Float64Array(N_LOG_BINS + 1);

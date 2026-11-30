@@ -62,6 +62,12 @@ export interface ChordModelOptions {
   meanChordSeconds: number;
   /** Score of "N" (in cosine units) on non-silent frames. */
   noChordScore: number;
+  /** Extra "N" score on frames whose salience is far below the song's typical level. */
+  lowSalienceBonus: number;
+  /** Salience under which "N" gets the full `lowSalienceBonus` (linear ramp up to twice this). */
+  lowSalience: number;
+  /** Per-frame score bonus for chords diatonic to the estimated key (emission-level key prior). */
+  keyEmission: number;
   /** Decode with Viterbi (else frame-wise argmax). */
   viterbi: boolean;
 }
@@ -71,10 +77,13 @@ export const DEFAULT_CHORD_MODEL: ChordModelOptions = {
   harmonicDecay: 0.2,
   bassWeight: 0.5,
   sharpness: 14,
-  seventhPenalty: 0.06,
+  seventhPenalty: 0.03,
   keyPrior: 1,
   meanChordSeconds: 2.5,
   noChordScore: 0.35,
+  lowSalienceBonus: 0.5,
+  lowSalience: 0.1,
+  keyEmission: 0,
   viterbi: true,
 };
 
@@ -115,40 +124,20 @@ function bassProfile(root: number, quality: Quality): Float32Array {
   return w;
 }
 
+const MAJOR_SCALE = [0, 2, 4, 5, 7, 9, 11];
+/** Natural minor plus the raised 7th (harmonic minor: V and V7 are diatonic in minor keys). */
+const MINOR_SCALE = [0, 2, 3, 5, 7, 8, 10, 11];
+
 /**
- * How typical chord (root, quality) is in `key`: 1 diatonic, 0.5 common borrowed / secondary
- * dominant, 0 otherwise.
+ * How typical chord (root, quality) is in `key`, from its notes: 1 if every chord tone is in the
+ * key's scale, 0.4 with exactly one outside (secondary dominants such as D7 in C, borrowed iv/bVII
+ * in rock and blues), 0 otherwise.
  */
 export function diatonicWeight(root: number, quality: Quality, key: Key): number {
-  const d = (root - key.tonic + 12) % 12;
-  const triad = quality === '' || quality === '7' || quality === 'maj7' ? 'maj' : 'min';
-  const table: Record<number, Array<[string, Quality[], number]>> = key.minor
-    ? {
-        0: [['min', ['m', 'm7'], 1]],
-        2: [['maj', ['7'], 0.5]],
-        3: [['maj', ['', 'maj7'], 1]],
-        5: [['min', ['m', 'm7'], 1], ['maj', ['', '7'], 0.5]],
-        7: [['maj', ['', '7'], 1], ['min', ['m', 'm7'], 0.5]],
-        8: [['maj', ['', 'maj7'], 1]],
-        10: [['maj', ['', '7'], 1]],
-      }
-    : {
-        0: [['maj', ['', 'maj7'], 1], ['maj', ['7'], 0.5]],
-        2: [['min', ['m', 'm7'], 1], ['maj', ['', '7'], 0.5]],
-        4: [['min', ['m', 'm7'], 1], ['maj', ['', '7'], 0.5]],
-        5: [['maj', ['', 'maj7'], 1], ['min', ['m'], 0.5], ['maj', ['7'], 0.5]],
-        7: [['maj', ['', '7'], 1]],
-        9: [['min', ['m', 'm7'], 1], ['maj', ['', '7'], 0.5]],
-        10: [['maj', ['', '7'], 0.5]],
-        3: [['maj', [''], 0.5]],
-        8: [['maj', [''], 0.5]],
-      };
-  let best = 0;
-  for (const [tr, qs, w] of table[d] ?? []) {
-    if (tr === triad && qs.includes(quality)) best = Math.max(best, w);
-    else if (tr === triad) best = Math.max(best, w * 0.5);
-  }
-  return best;
+  const scale = key.minor ? MINOR_SCALE : MAJOR_SCALE;
+  let outside = 0;
+  for (const iv of INTERVALS[quality]) if (!scale.includes((root + iv - key.tonic + 24) % 12)) outside++;
+  return outside === 0 ? 1 : outside === 1 ? 0.4 : 0;
 }
 
 export interface DecodeInput {
@@ -160,6 +149,11 @@ export interface DecodeInput {
   silent: Uint8Array;
   /** Frame durations in SONG seconds. */
   durations: Float32Array;
+  /**
+   * Optional tonal salience per frame: chroma energy relative to the song's typical (median)
+   * chroma energy. Frames with little tonal energy (drum-only intros, breaks) lean towards "N".
+   */
+  salience?: Float32Array;
 }
 
 export interface DecodeResult {
@@ -169,12 +163,16 @@ export interface DecodeResult {
 }
 
 /** Emission log-likelihoods (n x S). */
-export function emissionScores(input: DecodeInput, states: ChordState[], o: ChordModelOptions): Float32Array {
+export function emissionScores(input: DecodeInput, states: ChordState[], o: ChordModelOptions, key: Key | null = null): Float32Array {
   const n = input.durations.length;
   const S = states.length;
   const templates = states.map((s) => (s.root < 0 ? null : chordTemplate(s.root, s.quality!, o.harmonicDecay)));
   const bassW = states.map((s) => (s.root < 0 ? null : bassProfile(s.root, s.quality!)));
-  const qPrior = states.map((s) => (s.quality === '7' || s.quality === 'maj7' || s.quality === 'm7' ? -o.seventhPenalty : 0));
+  const qPrior = states.map(
+    (s) =>
+      (s.quality === '7' || s.quality === 'maj7' || s.quality === 'm7' ? -o.seventhPenalty : 0) +
+      (key && s.root >= 0 ? o.keyEmission * key.strength * diatonicWeight(s.root, s.quality!, key) : 0),
+  );
   const out = new Float32Array(n * S);
   const t = new Float32Array(12);
   const q = new Float32Array(12);
@@ -196,7 +194,12 @@ export function emissionScores(input: DecodeInput, states: ChordState[], o: Chor
     tn = Math.sqrt(tn);
     if (tn > 0) for (let i = 0; i < 12; i++) t[i] /= tn;
     if (bs > 0) for (let i = 0; i < 12; i++) q[i] /= bs;
-    out[row] = o.sharpness * o.noChordScore;
+    let nScore = o.noChordScore;
+    if (input.salience && o.lowSalience > 0) {
+      const x = input.salience[f] / o.lowSalience;
+      nScore += o.lowSalienceBonus * Math.min(1, Math.max(0, 2 - x));
+    }
+    out[row] = o.sharpness * nScore;
     for (let s = 1; s < S; s++) {
       const T = templates[s]!;
       const B = bassW[s]!;
@@ -212,13 +215,24 @@ export function emissionScores(input: DecodeInput, states: ChordState[], o: Chor
   return out;
 }
 
+/**
+ * Emission log-likelihoods WITHOUT any key prior, for external decoders (e.g. aligning a pasted
+ * chord sheet with a constrained Viterbi): `logLik[f * vocab.length + s]` for frame f and label s.
+ * `vocab[0]` is "N".
+ */
+export function emissionLogLik(input: DecodeInput, options: Partial<ChordModelOptions> = {}): { vocab: string[]; logLik: Float32Array } {
+  const o = { ...DEFAULT_CHORD_MODEL, ...options };
+  const states = chordStates(o.vocabulary);
+  return { vocab: states.map((s) => s.label), logLik: emissionScores(input, states, o, null) };
+}
+
 /** Decode a chord label per frame. */
 export function decodeChords(input: DecodeInput, key: Key | null, options: Partial<ChordModelOptions> = {}): DecodeResult {
   const o = { ...DEFAULT_CHORD_MODEL, ...options };
   const states = chordStates(o.vocabulary);
   const S = states.length;
   const n = input.durations.length;
-  const em = emissionScores(input, states, o);
+  const em = emissionScores(input, states, o, key);
 
   // Per-frame confidence = softmax probability of each state.
   const conf = (f: number, s: number) => {
@@ -346,6 +360,57 @@ export function keyFromProfile(profile: ArrayLike<number>): Key | null {
   if (!(best.r > 0.2)) return null;
   const strength = Math.max(0, Math.min(1, best.r));
   return { tonic: best.tonic, minor: best.minor, strength };
+}
+
+/**
+ * Key from a decoded chord sequence: the key in which the most chord time is diatonic
+ * (`diatonicWeight`), plus a bonus for time spent on its tonic (I / i) and dominant (V) chords, which
+ * separates a key from its neighbours on the circle of fifths (C vs G share six notes). A pitch-class
+ * profile, if given, breaks ties. Strength = share of chord time diatonic to the winner, so a very
+ * chromatic song gets a weak prior. Null when there are no chords.
+ */
+export function keyFromChords(labels: readonly string[], durations: ArrayLike<number>, profile?: ArrayLike<number>): Key | null {
+  const byLabel = new Map<string, { root: number; quality: Quality; dur: number }>();
+  let total = 0;
+  for (let i = 0; i < labels.length; i++) {
+    const m = /^([A-G]#?)(maj7|m7|m|7)?$/.exec(labels[i]);
+    if (!m) continue;
+    const root = NOTE_NAMES_SHARP.indexOf(m[1] as (typeof NOTE_NAMES_SHARP)[number]);
+    const quality = (m[2] ?? '') as Quality;
+    const e = byLabel.get(labels[i]) ?? { root, quality, dur: 0 };
+    e.dur += durations[i];
+    byLabel.set(labels[i], e);
+    total += durations[i];
+  }
+  if (!(total > 0)) return null;
+  let best: Key | null = null;
+  let bestScore = -Infinity;
+  let bestFit = 0;
+  for (let tonic = 0; tonic < 12; tonic++) {
+    for (const minor of [false, true]) {
+      const key: Key = { tonic, minor, strength: 1 };
+      let fit = 0;
+      let centre = 0;
+      for (const { root, quality, dur } of byLabel.values()) {
+        fit += dur * diatonicWeight(root, quality, key);
+        const isMinor = quality === 'm' || quality === 'm7';
+        if (root === tonic && isMinor === minor) centre += dur;
+        else if (root === (tonic + 7) % 12 && !isMinor) centre += 0.5 * dur;
+      }
+      fit /= total;
+      centre /= total;
+      const tie = profile ? 0.02 * pearson(profile, minor ? KK_MINOR : KK_MAJOR, tonic) : 0;
+      const score = fit + 0.3 * centre + tie;
+      if (score > bestScore) {
+        bestScore = score;
+        bestFit = fit;
+        best = key;
+      }
+    }
+  }
+  if (!best) return null;
+  best.strength = Math.max(0, Math.min(1, bestFit));
+  return best;
 }
 
 const LETTER: Record<string, number> = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 };
