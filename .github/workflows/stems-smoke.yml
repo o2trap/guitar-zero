@@ -1,0 +1,35 @@
+name: Stems smoke
+
+on:
+  push:
+    branches: ['claude/stage-4*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: stems-smoke-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  discover:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm i --no-save onnxruntime-node@1.31.1
+      - run: python3 -m pip install --quiet onnx
+      - name: Hugging Face metadata + downloads
+        run: node scripts/stems/hf-info.mjs --download "$RUNNER_TEMP/models"
+      - name: Inspect graphs
+        run: find "$RUNNER_TEMP/models" -name '*.onnx' -print0 | xargs -0 -r python3 -I scripts/stems/inspect_onnx.py
+      - name: Probe with onnxruntime-node
+        run: find "$RUNNER_TEMP/models" -name '*.onnx' -print0 | xargs -0 -r node scripts/stems/probe.mjs
