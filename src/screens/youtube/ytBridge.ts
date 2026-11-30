@@ -1,0 +1,61 @@
+/**
+ * The ONLY place the UI touches `src/youtube/**` (stage 2 core). If a
+ * signature there changes, fix it here. Screens call `yt()` so a dev-only mock
+ * (`?mock-youtube`, see devMock.ts) can stand in for the real thing.
+ *
+ * Rule (CONTRACTS.md): never download or fetch YouTube audio. Audio only ever
+ * comes from capturing OUR OWN tab, with the user's permission.
+ */
+import type { Chart } from '../../types';
+import { startTabCapture, type TabCapture } from '../../youtube/capture';
+import { runQuickScan, type ScanProgress } from '../../youtube/quickScan';
+import { getTabCaptureSupport } from '../../youtube/support';
+import { VideoClock } from '../../youtube/videoClock';
+import { parseVideoId } from '../../youtube/videoId';
+import { createPlayer, type YtPlayer } from '../../youtube/ytApi';
+import type { VideoClockLike } from '../play/transport';
+
+export type Player = YtPlayer;
+export type Capture = TabCapture;
+export type { ScanProgress };
+export type ScanPhase = ScanProgress['phase'];
+
+export interface PlayerOptions {
+  /** Show YouTube's own controls (preview) or not (scan / play, where we drive it). */
+  controls: boolean;
+}
+
+export interface YouTubeDeps {
+  parseVideoId(input: string): string | null;
+  getTabCaptureSupport(): { supported: boolean; reason?: string };
+  createPlayer(el: HTMLElement, videoId: string, opts: PlayerOptions): Promise<Player>;
+  /** Must be called synchronously inside a click / key handler (user activation). */
+  startTabCapture(): Promise<Capture>;
+  runQuickScan(player: Player, capture: Capture, onProgress: (p: ScanProgress) => void, signal?: AbortSignal): Promise<Chart>;
+  createVideoClock(player: Player): VideoClockLike;
+}
+
+type CreatePlayerOpts = Parameters<typeof createPlayer>[2];
+
+const real: YouTubeDeps = {
+  parseVideoId,
+  getTabCaptureSupport,
+  // RECONCILE: the contract doesn't spell out `opts`; we only need controls on/off.
+  createPlayer: (el, id, o) => createPlayer(el, id, { controls: o.controls } as unknown as CreatePlayerOpts),
+  startTabCapture,
+  runQuickScan,
+  createVideoClock: (p) => new VideoClock(p),
+};
+
+let deps: YouTubeDeps = real;
+
+export function yt(): YouTubeDeps {
+  return deps;
+}
+
+/** Dev/test only: swap in fakes. Production code never calls this. */
+export function setYouTubeDeps(over: Partial<YouTubeDeps>): void {
+  deps = { ...real, ...over };
+}
+
+export { captureErrorCode, type CaptureErrorCode } from './ytMeta';

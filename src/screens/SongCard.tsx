@@ -56,7 +56,7 @@ export function SongCard({
       <button
         className="gz-card"
         {...navProps}
-        aria-label={`${song.title}, ${DIFFICULTY_LABELS[difficulty]}${best ? `, best ${best.grade}` : ''}`}
+        aria-label={`${song.title}${song.source === 'youtube' ? ' (YouTube)' : ''}, ${DIFFICULTY_LABELS[difficulty]}${best ? `, best ${best.grade}` : ''}`}
         aria-keyshortcuts="Delete"
         onPointerDown={() => {
           longPressed.current = false;
@@ -83,7 +83,7 @@ export function SongCard({
           navProps.onClick();
         }}
       >
-        <SongArt id={song.id} title={song.title} art={song.art} />
+        <SongArt id={song.id} title={song.title} art={song.art} badge={song.source === 'youtube' ? 'YouTube' : undefined} />
         <span className="gz-card__title">{song.title}</span>
         {song.artist && <span className="gz-card__artist">{song.artist}</span>}
         {chartOnly && <span className="gz-card__badge">Re-pick file to play</span>}
@@ -100,9 +100,13 @@ export function SongCard({
   );
 }
 
-export function AddSongCard({ navProps, index }: { navProps: MenuItemProps; index: number }) {
+/**
+ * "Add song" (file upload). When YouTube scanning isn't available in this
+ * browser, a small expandable hint says why.
+ */
+export function AddSongCard({ navProps, index, youTubeHint }: { navProps: MenuItemProps; index: number; youTubeHint?: string }) {
   return (
-    <div className="gz-card-wrap" data-index={index}>
+    <div className={`gz-card-wrap ${navProps['data-focused'] ? 'is-focused' : ''}`} data-index={index}>
       <button className="gz-card gz-card--add" {...navProps}>
         <span className="gz-card--add__plus" aria-hidden="true">
           +
@@ -110,7 +114,30 @@ export function AddSongCard({ navProps, index }: { navProps: MenuItemProps; inde
         <span className="gz-card__title">Add song</span>
         <span className="gz-muted">MP3 · WAV · M4A from your device</span>
       </button>
-      {/* Stage 2: a "From YouTube" card slots in here (hidden in stage 1). */}
+      {youTubeHint !== undefined && (
+        <details className="gz-yt-hint">
+          <summary>YouTube scanning needs desktop Chrome or Edge — upload an audio file instead</summary>
+          <p>{youTubeHint || 'This browser cannot share a tab’s audio with the page.'}</p>
+        </details>
+      )}
+    </div>
+  );
+}
+
+/** "Add from YouTube" — only rendered where tab capture works (desktop Chromium). */
+export function AddYouTubeCard({ navProps, index }: { navProps: MenuItemProps; index: number }) {
+  return (
+    <div className={`gz-card-wrap ${navProps['data-focused'] ? 'is-focused' : ''}`} data-index={index}>
+      <button className="gz-card gz-card--add gz-card--yt" {...navProps}>
+        <span className="gz-card--yt__icon" aria-hidden="true">
+          <svg viewBox="0 0 48 34" width="56" height="40">
+            <rect x="1.5" y="1.5" width="45" height="31" rx="9" fill="none" stroke="currentColor" strokeWidth="3" />
+            <path d="M19 10 L32 17 L19 24 Z" fill="currentColor" />
+          </svg>
+        </span>
+        <span className="gz-card__title">Add from YouTube</span>
+        <span className="gz-muted">Paste a link · quick scan at 2x</span>
+      </button>
     </div>
   );
 }

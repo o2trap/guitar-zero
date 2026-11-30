@@ -17,18 +17,35 @@
  *     unsmoothed per-frame chroma (see refine.ts; undoes the window's smearing), and snap boundaries to the nearest beat (within
  *     min(0.25 s, 35% of a beat)) when beat confidence is decent.
  *  6. Levels: beginner / advanced / pro chord lists + strum targets (see difficulty.ts).
+ *     `analyzeRaw` stops before this step (used by the YouTube quick scan, which maps times first).
+ *
+ * Time-scaled input (`timeScale`, e.g. 2 for audio captured at 2x speed with pitch preserved):
+ * every duration threshold (chord window, minimum chord length, refine radius, snap cap) is
+ * interpreted in SONG seconds, i.e. divided by `timeScale` in audio seconds, and beat tracking runs
+ * on the audio slowed back to 1x by resampling (pitch drops, which onset-based beat tracking does
+ * not mind, and the tempo is back inside RhythmExtractor2013's 40-208 bpm range). Output times are
+ * still in AUDIO seconds of the input; the caller maps them to song time.
  *
  * Why frame-based ChordsDetection + snapping rather than ChordsDetectionBeats: ChordsDetectionBeats
  * forces every boundary onto a tracked beat and degrades badly when beat tracking is off (rubato,
  * no drums, half/double tempo). Frame-level detection stays correct in those cases, and snapping
  * still gives on-beat boundaries when the tracker is confident.
  */
-import type { AnalysisProgress, BeatInfo, Chart, ChordLabel } from '../types';
+import type { AnalysisProgress, BeatInfo, Chart, ChordEvent, ChordLabel } from '../types';
 import type { EssentiaInstance, EssentiaWASMModule, VectorFloat } from './essentiaTypes';
 import { resample } from './resample';
 import { buildAllLevels } from './difficulty';
 import { refineBoundaries } from './refine';
 import { NO_CHORD, framesToEvents, medianInterval } from './segments';
+
+/** Analysis output before levels are built (times in seconds of the analysed audio). */
+export interface RawAnalysis {
+  chords: ChordEvent[];
+  beat: BeatInfo;
+  /** Length of the analysed audio in seconds. */
+  duration: number;
+  version: number;
+}
 
 export const ANALYSIS_VERSION = 1;
 export const ANALYSIS_SAMPLE_RATE = 44100;
@@ -50,6 +67,10 @@ const BEAT_OVERLAP_SECONDS = 10;
 const BEAT_MIN_TAIL_SECONDS = 30;
 /** RhythmExtractor2013 multifeature confidence is in [0, 5.32]; we report it scaled to [0, 1]. */
 const RHYTHM_CONFIDENCE_MAX = 5.32;
+/** Max distance (song seconds) a boundary may move when snapping to a beat. */
+const SNAP_CAP_SECONDS = 0.25;
+/** Boundary refinement search radius (song seconds). */
+const REFINE_RADIUS_SECONDS = 0.6;
 /** Snap chord boundaries to beats when normalised confidence is at least this (~1.6 raw). */
 export const SNAP_MIN_CONFIDENCE = 0.3;
 /** Fallback tempo when beat tracking fails (beats are then synthetic and confidence is 0). */
@@ -72,6 +93,11 @@ export interface AnalyzeOptions {
   refineBoundaries?: boolean;
   /** Snap boundaries to beats when beat confidence >= SNAP_MIN_CONFIDENCE. Default true. */
   snapToBeats?: boolean;
+  /**
+   * Song seconds per audio second of the input (2 = captured at 2x, pitch preserved). Duration
+   * thresholds are interpreted in song time; output times stay in audio seconds. Default 1.
+   */
+  timeScale?: number;
 }
 
 /**
@@ -86,7 +112,40 @@ export function analyzeSamples(
   onProgress?: ProgressCallback,
   options: AnalyzeOptions = {},
 ): Chart {
+  const raw = analyzeRawInternal(essentia, EssentiaWASM, samples, sampleRate, onProgress, options);
+  const levels = buildAllLevels(raw.chords, raw.beat, raw.duration);
+  raw.report('done', 1);
+  return { chords: raw.chords, beat: raw.beat, duration: raw.duration, levels, version: ANALYSIS_VERSION };
+}
+
+/**
+ * Like `analyzeSamples` but without building levels: chords + beats in seconds of the input audio.
+ * With `options.timeScale` != 1 the caller maps these times to song time and builds levels itself.
+ */
+export function analyzeRaw(
+  essentia: EssentiaInstance,
+  EssentiaWASM: EssentiaWASMModule,
+  samples: Float32Array,
+  sampleRate: number,
+  onProgress?: ProgressCallback,
+  options: AnalyzeOptions = {},
+): RawAnalysis {
+  const raw = analyzeRawInternal(essentia, EssentiaWASM, samples, sampleRate, onProgress, options);
+  raw.report('done', 1);
+  return { chords: raw.chords, beat: raw.beat, duration: raw.duration, version: ANALYSIS_VERSION };
+}
+
+function analyzeRawInternal(
+  essentia: EssentiaInstance,
+  EssentiaWASM: EssentiaWASMModule,
+  samples: Float32Array,
+  sampleRate: number,
+  onProgress: ProgressCallback | undefined,
+  options: AnalyzeOptions,
+): RawAnalysis & { report: ReturnType<typeof makeReporter> } {
   if (!(sampleRate > 0)) throw new RangeError(`Invalid sample rate: ${sampleRate}`);
+  const timeScale = options.timeScale ?? 1;
+  if (!(timeScale > 0) || !Number.isFinite(timeScale)) throw new RangeError(`Invalid timeScale: ${timeScale}`);
   const duration = samples.length / sampleRate;
   const report = makeReporter(onProgress);
 
@@ -95,31 +154,46 @@ export function analyzeSamples(
   report('decode', 1);
 
   if (x.length < FRAME_SIZE) {
-    const beat = fallbackBeats(duration);
-    report('done', 1);
-    return { chords: [], beat, duration, levels: buildAllLevels([], beat, duration), version: ANALYSIS_VERSION };
+    const beat = scaleBeat(fallbackBeats(duration * timeScale), timeScale);
+    return { chords: [], beat, duration, version: ANALYSIS_VERSION, report };
   }
 
-  const beat = detectBeats(essentia, x, (f) => report('beats', f));
+  // Beat tracking at the original tempo: resampling by `timeScale` and reading the result at the
+  // analysis rate slows the audio back to 1x (and lowers its pitch, which onset detection tolerates).
+  const beatInput =
+    timeScale === 1 ? x : resample(x, ANALYSIS_SAMPLE_RATE, Math.round(ANALYSIS_SAMPLE_RATE * timeScale));
+  const beat = scaleBeat(
+    detectBeats(essentia, beatInput, (f) => report('beats', f)),
+    timeScale,
+  );
   const { labels, strengths, hpcp } = detectChordFrames(
     essentia,
     EssentiaWASM,
     x,
-    options.chordWindowSeconds ?? CHORD_WINDOW_SECONDS,
+    (options.chordWindowSeconds ?? CHORD_WINDOW_SECONDS) / timeScale,
     report,
   );
 
   const hop = HOP_SIZE / ANALYSIS_SAMPLE_RATE;
   const snap = (options.snapToBeats ?? true) && beat.confidence >= SNAP_MIN_CONFIDENCE;
+  const ibi = medianInterval(beat.beats);
   const chords = framesToEvents(labels, strengths, hop, {
-    minDuration: MIN_CHORD_SECONDS,
+    minDuration: MIN_CHORD_SECONDS / timeScale,
     duration,
     beats: snap ? beat.beats : undefined,
-    refine: options.refineBoundaries === false ? undefined : (evs) => refineBoundaries(evs, hpcp, hop),
+    snapTolerance: snap && ibi > 0 ? Math.min(SNAP_CAP_SECONDS / timeScale, 0.35 * ibi) : undefined,
+    refine:
+      options.refineBoundaries === false
+        ? undefined
+        : (evs) => refineBoundaries(evs, hpcp, hop, REFINE_RADIUS_SECONDS / timeScale),
   });
-  const levels = buildAllLevels(chords, beat, duration);
-  report('done', 1);
-  return { chords, beat, duration, levels, version: ANALYSIS_VERSION };
+  return { chords, beat, duration, version: ANALYSIS_VERSION, report };
+}
+
+/** Convert beats tracked on audio slowed to song tempo back to seconds of the input audio. */
+function scaleBeat(beat: BeatInfo, timeScale: number): BeatInfo {
+  if (timeScale === 1) return beat;
+  return { bpm: beat.bpm * timeScale, beats: beat.beats.map((t) => t / timeScale), confidence: beat.confidence };
 }
 
 /* ------------------------------------------------------------------------------------------ */

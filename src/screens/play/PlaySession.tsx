@@ -10,21 +10,27 @@ import { Countdown, JudgementPop, type Pop } from './Overlays';
 import { PauseMenu } from './PauseMenu';
 import type { PlayResult } from './PlayScreen';
 import { PracticeBar } from './PracticeBar';
-import { stepSpeed } from './timing';
+import { formatRate } from './rates';
+import { BufferTransport, type Transport } from './transport';
+import { WaitingOverlay } from './WaitingOverlay';
+import { openYouTubeTransport } from './youtubePlay';
+
+/** What the run plays: a decoded file, or a YouTube video (original audio from the embed). */
+export type PlayMedia = { kind: 'buffer'; buffer: AudioBuffer } | { kind: 'youtube'; videoId: string };
 
 const EMPTY_HUD: HudState = { score: 0, combo: 0, multiplier: 1, crowd: 0.5, zeroMeter: 0, zeroActive: false, current: null, next: null, changeSoon: false };
 
 export function PlaySession({
   song,
   difficulty,
-  buffer,
+  media,
   onFinish,
   onQuit,
   onRestart,
 }: {
   song: SongRecord;
   difficulty: Difficulty;
-  buffer: AudioBuffer;
+  media: PlayMedia;
   onFinish: (r: PlayResult) => void;
   onQuit: () => void;
   onRestart: () => void;
@@ -33,12 +39,21 @@ export function PlaySession({
   const reducedMotion = prefersReducedMotion(settings);
   const rootRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
+  const videoRef = useRef<HTMLDivElement>(null);
+  const isVideo = media.kind === 'youtube';
   const engineRef = useRef<PlayEngine | null>(null);
   const [state, setState] = useState<EngineState>('countin');
   const [hud, setHud] = useState<HudState>(EMPTY_HUD);
   const [pop, setPop] = useState<Pop | null>(null);
   const [count, setCount] = useState<3 | 2 | 1 | 0 | null>(null);
-  const [practice, setPractice] = useState<PracticeState>({ speed: 1, loop: { a: null, b: null, on: false }, practice: false });
+  const [practice, setPractice] = useState<PracticeState>({
+    speed: 1,
+    loop: { a: null, b: null, on: false },
+    practice: false,
+    rates: null,
+    pitchPreserved: isVideo,
+  });
+  const [loading, setLoading] = useState(isVideo);
   const [showPractice, setShowPractice] = useState(false);
   const [webgl, setWebgl] = useState(true);
   const [fatal, setFatal] = useState<string | null>(null);
@@ -48,55 +63,83 @@ export function PlaySession({
   live.current = { onFinish, settings };
 
   useEffect(() => {
-    const ctx = getAudioContext();
     const root = rootRef.current;
     const stage = stageRef.current;
-    if (!ctx || !root || !stage) {
-      setFatal('Web Audio is not available in this browser.');
-      return;
-    }
+    if (!root || !stage) return;
     const s = live.current.settings;
-    // A fresh canvas per engine: never hand Three.js a canvas a previous renderer used.
+    let cancelled = false;
+    let engine: PlayEngine | null = null;
     let canvas: HTMLCanvasElement | null = null;
-    if (isWebGLAvailable()) {
-      canvas = document.createElement('canvas');
-      canvas.className = 'gz-play__canvas';
-      stage.appendChild(canvas);
-    }
-    let popId = 0;
-    const engine = new PlayEngine({
-      ctx,
-      buffer,
-      level: levelFor(song.chart, difficulty),
-      // confidence 0 = no real beat grid: let the engine extrapolate a steady pulse instead.
-      beats: song.chart.beat.confidence > 0 ? song.chart.beat.beats : [],
-      bpm: song.chart.beat.bpm,
-      duration: Math.min(buffer.duration, song.chart.duration || buffer.duration),
-      canvas,
-      root,
-      colorBlind: s.colorBlind,
-      reducedMotion: prefersReducedMotion(s),
-      theme: s.highwayTheme,
-      musicVolume: s.musicVolume,
-      latencyOffsetMs: s.latencyOffsetMs,
-      callbacks: {
-        onState: setState,
-        onHud: setHud,
-        onJudgement: (j, c) => setPop({ j, strum: c.strum, change: c.change, id: ++popId }),
-        onCountdown: setCount,
-        onPractice: setPractice,
-        onFinish: (summary, isPractice) => live.current.onFinish({ summary, practice: isPractice }),
+    let transport: Transport | null = null;
+    const videoHost = videoRef.current;
+
+    const makeTransport = async (): Promise<Transport> => {
+      if (media.kind === 'buffer') {
+        const ctx = getAudioContext();
+        if (!ctx) throw new Error('Web Audio is not available in this browser.');
+        return new BufferTransport(ctx, media.buffer, s.musicVolume);
+      }
+      if (!videoHost) throw new Error('No video area.');
+      return openYouTubeTransport(videoHost, media.videoId, song.chart.duration, s.musicVolume);
+    };
+
+    makeTransport().then(
+      (t) => {
+        if (cancelled) {
+          t.dispose();
+          return;
+        }
+        transport = t;
+        // A fresh canvas per engine: never hand Three.js a canvas a previous renderer used.
+        if (isWebGLAvailable()) {
+          canvas = document.createElement('canvas');
+          canvas.className = 'gz-play__canvas';
+          stage.appendChild(canvas);
+        }
+        let popId = 0;
+        const fileLen = media.kind === 'buffer' ? media.buffer.duration : 0;
+        const duration = media.kind === 'buffer' ? Math.min(fileLen, song.chart.duration || fileLen) : song.chart.duration || t.duration;
+        engine = new PlayEngine({
+          transport: t,
+          level: levelFor(song.chart, difficulty),
+          // confidence 0 = no real beat grid: let the engine extrapolate a steady pulse instead.
+          beats: song.chart.beat.confidence > 0 ? song.chart.beat.beats : [],
+          bpm: song.chart.beat.bpm,
+          duration,
+          canvas,
+          root,
+          colorBlind: s.colorBlind,
+          reducedMotion: prefersReducedMotion(s),
+          theme: s.highwayTheme,
+          latencyOffsetMs: s.latencyOffsetMs,
+          callbacks: {
+            onState: setState,
+            onHud: setHud,
+            onJudgement: (j, c) => setPop({ j, strum: c.strum, change: c.change, id: ++popId }),
+            onCountdown: setCount,
+            onPractice: setPractice,
+            onFinish: (summary, isPractice) => live.current.onFinish({ summary, practice: isPractice }),
+          },
+        });
+        setWebgl(engine.webgl);
+        setPractice(engine.practiceState());
+        setLoading(false);
+        engineRef.current = engine;
+        engine.start();
       },
-    });
-    setWebgl(engine.webgl);
-    engineRef.current = engine;
-    engine.start();
+      (err: unknown) => {
+        if (!cancelled) setFatal(err instanceof Error && err.message ? err.message : "Couldn't start this song.");
+      },
+    );
     return () => {
-      engine.dispose();
+      cancelled = true;
+      if (engine) engine.dispose(); // disposes the transport too
+      else transport?.dispose();
       engineRef.current = null;
       canvas?.remove();
+      videoHost?.replaceChildren();
     };
-  }, [buffer, song, difficulty]);
+  }, [media, song, difficulty]);
 
   const pause = useCallback(() => engineRef.current?.pause(), []);
   const resume = useCallback(() => engineRef.current?.resume(), []);
@@ -118,7 +161,7 @@ export function PlaySession({
         return;
       }
       if (e.key === 'Escape' || e.key === 'p' || e.key === 'P') {
-        if (running() || eng.currentState === 'resuming') {
+        if (running() || eng.currentState === 'resuming' || eng.currentState === 'waiting') {
           e.preventDefault();
           eng.pause();
         }
@@ -127,10 +170,10 @@ export function PlaySession({
       if (e.repeat) return;
       switch (e.key) {
         case '[':
-          eng.setSpeed(stepSpeed(eng.getSpeed(), -1));
+          eng.stepSpeed(-1);
           break;
         case ']':
-          eng.setSpeed(stepSpeed(eng.getSpeed(), 1));
+          eng.stepSpeed(1);
           break;
         case '1':
           eng.setLoopA();
@@ -184,8 +227,14 @@ export function PlaySession({
 
   const paused = state === 'paused';
   return (
-    <div ref={rootRef} className={`gz-play ${reducedMotion ? 'is-calm' : ''}`} data-state={state}>
+    <div ref={rootRef} className={`gz-play ${reducedMotion ? 'is-calm' : ''} ${isVideo ? 'gz-play--video' : ''}`} data-state={state}>
       <div ref={stageRef} className="gz-play__stage" aria-hidden="true" />
+      {isVideo && (
+        <div className="gz-play__video" aria-label={`YouTube video: ${song.title}`}>
+          <div ref={videoRef} className="gz-play__video-host" />
+          {loading && <p className="gz-play__video-loading gz-pulse">Loading video…</p>}
+        </div>
+      )}
       {!webgl && (
         <p className="gz-play__nogl" role="note">
           3D highway unavailable (WebGL is off on this device). Play along with the chord cards — strum when the NEXT bar fills.
@@ -195,7 +244,7 @@ export function PlaySession({
       <div className="gz-play__top">
         <span className="gz-play__level">{DIFFICULTY_LABELS[difficulty]}</span>
         <button type="button" className={`gz-chip ${showPractice ? 'is-on' : ''}`} tabIndex={-1} onClick={() => setShowPractice((v) => !v)} aria-expanded={showPractice}>
-          Practice{practice.speed < 1 ? ` ${Math.round(practice.speed * 100)}%` : ''}
+          Practice{practice.speed < 1 ? ` ${formatRate(practice.speed)}` : ''}
         </button>
         <button type="button" className="gz-pausebtn" tabIndex={-1} onClick={pause} aria-label="Pause">
           <span />
@@ -214,6 +263,7 @@ export function PlaySession({
       )}
       <JudgementPop pop={pop} />
       <Countdown value={count} />
+      {state === 'waiting' && <WaitingOverlay onPause={pause} />}
       <button
         type="button"
         className="gz-strum"
