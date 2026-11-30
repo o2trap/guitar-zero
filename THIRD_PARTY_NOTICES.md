@@ -45,6 +45,17 @@ All sound effects (clicks, hits, misses, countdown, combo) are synthesised at ru
 
 Audio used in tests is synthesised at test time (oscillators, generated chords and click tracks). No recordings are committed. Any future non-synthesised fixture must be self-made or CC-licensed and listed here with attribution.
 
+## Benchmark datasets (used only by the CI benchmark, not shipped)
+
+The real-audio chord benchmark (`scripts/benchmark/`, `.github/workflows/benchmark.yml`, see [docs/BENCHMARK.md](docs/BENCHMARK.md)) downloads these datasets from Zenodo at run time to measure the analyser. They are not committed, bundled or distributed with Guitar Zero, and the app never fetches them. The benchmark checks each record's licence through the Zenodo API before using it. Reports (job summary, JSON artifact) credit the dataset and may include reference chord labels derived from it, under the same licence.
+
+| Dataset | Licence | Creators / citation | Source |
+|---|---|---|---|
+| GuitarSet | CC BY 4.0 | Q. Xi, R. M. Bittner, J. Pauwels, X. Ye, J. P. Bello, "GuitarSet: A Dataset for Guitar Transcription", ISMIR 2018 | https://zenodo.org/records/3371780 |
+| AAM: Artificial Audio Multitracks | CC BY 4.0 | F. Ostermann, I. Vatolkin, M. Ebeling, "AAM: a dataset of Artificial Audio Multitracks for diverse music information retrieval tasks", EURASIP J. Audio, Speech, and Music Processing, 2023 | https://zenodo.org/records/5794629 |
+
+The tiny JAMS and Zenodo-record files in `scripts/benchmark/fixtures/` are hand-written test fixtures, not dataset content.
+
 ## Third-party services (not bundled)
 
 | Service | Used for | Terms |

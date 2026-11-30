@@ -25,6 +25,7 @@ export interface EssentiaWASMModule {
 /** An instance of the `Essentia` core JS class. */
 export interface EssentiaInstance {
   arrayToVector(input: Float32Array): VectorFloat;
+  vectorToArray(input: VectorFloat): Float32Array;
   Windowing(
     frame: VectorFloat,
     normalized?: boolean,
@@ -66,6 +67,16 @@ export interface EssentiaInstance {
     sampleRate?: number,
     windowSize?: number,
   ): { chords: VectorString; strength: VectorFloat };
+  Key(
+    pcp: VectorFloat,
+    numHarmonics?: number,
+    pcpSize?: number,
+    profileType?: string,
+    slope?: number,
+    useMajMin?: boolean,
+    usePolyphony?: boolean,
+    useThreeChords?: boolean,
+  ): { key: string; scale: string; strength: number; firstToSecondRelativeStrength: number };
   RhythmExtractor2013(
     signal: VectorFloat,
     maxTempo?: number,

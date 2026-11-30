@@ -4,7 +4,10 @@
  * never wall-clock time.
  */
 
-/** Chord label as produced by analysis: root (sharps only) + optional quality, e.g. "C", "F#m", "A#". "N" = no chord. */
+/**
+ * Chord label as produced by analysis: root (sharps only) + quality suffix "" | "m" | "7" | "maj7" | "m7",
+ * e.g. "C", "F#m", "A#7", "Cmaj7", "Dm7" (7th labels since ANALYSIS_VERSION 2). "N" = no chord.
+ */
 export type ChordLabel = string;
 
 export interface ChordEvent {
@@ -68,7 +71,22 @@ export interface Chart {
   levels: Record<Difficulty, LevelChart>;
   /** Analysis version, bump to invalidate caches. */
   version: number;
+  /**
+   * Chord editor (all optional, additive): true once the player saved hand-fixed or
+   * sheet-derived chords. A re-analysis (e.g. an `ANALYSIS_VERSION` bump) must then only
+   * refresh `autoChords` and never overwrite `chords` — see `applyReanalysis` in storage/migrate.ts.
+   */
+  edited?: boolean;
+  /** Where `chords` came from: automatic analysis, the chord editor, or a pasted chord sheet. Missing = 'auto'. */
+  source?: ChartSource;
+  /** The automatic analysis output, kept once chords are edited so "Reset to automatic" works. */
+  autoChords?: ChordEvent[];
+  /** When the edited chords were saved (ms since epoch). */
+  editedAt?: number;
 }
+
+/** Origin of a chart's base chord track. */
+export type ChartSource = 'auto' | 'user' | 'sheet';
 
 export interface SongRecord {
   /** SHA-256 of file bytes (file) or `yt:<videoId>` (youtube). */
@@ -145,7 +163,22 @@ export interface Settings {
   latencyOffsetMs: number;
   difficulty: Difficulty;
   highwayTheme: string;
+  /** Stage 3: how strums are detected. 'tap' = keys/touch/gamepad (timing only); 'mic' = guitar via microphone (timing + chord). */
+  inputMode: InputMode;
+  /** Preferred microphone (`MediaDeviceInfo.deviceId`); undefined = browser default. */
+  micDeviceId?: string;
+  /** 0..1 — higher picks up quieter strums (lower level gate). */
+  micSensitivity: number;
+  /**
+   * The player confirmed they're wearing headphones THIS app session (mic mode needs them:
+   * speaker bleed ruins detection). Never trusted from storage: always false after a reload.
+   */
+  headphonesConfirmed: boolean;
+  /** `latencyOffsetMs` was measured by the calibration step (for the current input mode). */
+  calibrated: boolean;
 }
+
+export type InputMode = 'tap' | 'mic';
 
 export const DEFAULT_SETTINGS: Settings = {
   reducedMotion: false,
@@ -155,6 +188,10 @@ export const DEFAULT_SETTINGS: Settings = {
   latencyOffsetMs: 0,
   difficulty: 'beginner',
   highwayTheme: 'neon',
+  inputMode: 'tap',
+  micSensitivity: 0.6,
+  headphonesConfirmed: false,
+  calibrated: false,
 };
 
 /** Progress messages from the analysis worker. */

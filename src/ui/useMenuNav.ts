@@ -33,6 +33,8 @@ export interface MenuItemProps {
   onClick: () => void;
 }
 
+const MENU_INTENTS: ReadonlySet<string> = new Set<Intent>(['up', 'down', 'left', 'right', 'confirm', 'back']);
+
 function isTextField(t: EventTarget | null): boolean {
   if (!(t instanceof HTMLElement)) return false;
   if (t.isContentEditable) return true;
@@ -129,7 +131,7 @@ export function useMenuNav(opts: MenuNavOptions) {
     };
     window.addEventListener('keydown', onKey);
     const unsub = subscribePad((i) => {
-      if (i !== 'start' && i !== 'special' && i !== 'any') handle(i);
+      if (MENU_INTENTS.has(i)) handle(i as Intent);
     });
     return () => {
       window.removeEventListener('keydown', onKey);

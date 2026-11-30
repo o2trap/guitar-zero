@@ -1,0 +1,177 @@
+/* Chord-engine upgrades: song-card chips, notices, toast, the one-time interstitial. */
+
+.gz-ring {
+  flex: none;
+}
+
+.gz-ring__track,
+.gz-ring__fill {
+  fill: none;
+  stroke-width: 2.5;
+}
+
+.gz-ring__track {
+  stroke: rgba(34, 230, 255, 0.25);
+}
+
+.gz-ring__fill {
+  stroke: var(--cyan);
+  stroke-linecap: round;
+  transition: stroke-dasharray 0.3s ease;
+}
+
+.gz-ring.is-waiting .gz-ring__track {
+  animation: gz-ring-wait 1.4s ease-in-out infinite;
+}
+
+@keyframes gz-ring-wait {
+  50% {
+    stroke: rgba(34, 230, 255, 0.7);
+  }
+}
+
+:root[data-reduced-motion] .gz-ring.is-waiting .gz-ring__track {
+  animation: none;
+}
+
+.gz-card__badge--improving {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding-left: 5px;
+  background: rgba(34, 230, 255, 0.12);
+  border-color: var(--cyan);
+  color: var(--cyan);
+}
+
+.gz-card__badge--muted {
+  background: rgba(255, 255, 255, 0.05);
+  border-color: var(--panel-edge);
+  color: var(--muted);
+}
+
+.gz-card__notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  margin-top: 6px;
+  padding: 7px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--warn);
+  background: rgba(255, 181, 71, 0.12);
+  color: var(--warn);
+  font-size: 0.8rem;
+  font-weight: 600;
+  text-align: left;
+}
+
+.gz-card__notice--review {
+  border-color: var(--lime);
+  background: rgba(182, 255, 46, 0.1);
+  color: var(--lime);
+}
+
+.gz-card__notice--rescan {
+  border-color: var(--cyan);
+  background: rgba(34, 230, 255, 0.1);
+  color: var(--cyan);
+}
+
+.gz-card__notice:hover {
+  box-shadow: 0 0 14px currentColor;
+}
+
+.gz-card__notice kbd {
+  flex: none;
+  padding: 1px 5px;
+  border-radius: 5px;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  font-size: 0.66rem;
+  color: var(--muted);
+}
+
+:root[data-input='touch'] .gz-card__notice kbd {
+  display: none;
+}
+
+.gz-card__tool--wide {
+  grid-column: 1 / -1;
+}
+
+.gz-level__old {
+  color: var(--muted);
+  font-size: 0.68rem;
+  white-space: nowrap;
+}
+
+.gz-toast {
+  position: fixed;
+  left: 50%;
+  bottom: max(20px, env(safe-area-inset-bottom));
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  max-width: min(560px, calc(100vw - 32px));
+  padding: 10px 10px 10px 18px;
+  border-radius: 16px;
+  border: 1px solid var(--cyan);
+  background: rgba(12, 4, 26, 0.94);
+  box-shadow: 0 0 24px rgba(34, 230, 255, 0.35);
+  transform: translateX(-50%);
+  animation: gz-toast-in 0.25s ease-out;
+  font-size: 0.9rem;
+}
+
+.gz-toast .gz-btn {
+  flex: none;
+  min-height: 38px;
+  min-width: 0;
+  padding: 0 16px;
+  font-size: 0.72rem;
+}
+
+.gz-toast__close {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  color: var(--muted);
+}
+
+@keyframes gz-toast-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 12px);
+  }
+}
+
+:root[data-reduced-motion] .gz-toast {
+  animation: none;
+}
+
+.gz-upgrade__panel {
+  max-width: 560px;
+  margin: 0 auto;
+  text-align: center;
+}
+
+.gz-upgrade__song {
+  font-family: var(--font-display);
+  font-weight: 800;
+  font-size: 1.2rem;
+}
+
+.gz-upgrade__ring {
+  display: block;
+  margin: 18px auto 8px;
+}
+
+.gz-upgrade__pct {
+  font-family: var(--font-numeric);
+  font-size: 1.6rem;
+  font-weight: 800;
+  color: var(--cyan);
+}
