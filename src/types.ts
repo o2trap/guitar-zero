@@ -145,7 +145,22 @@ export interface Settings {
   latencyOffsetMs: number;
   difficulty: Difficulty;
   highwayTheme: string;
+  /** Stage 3: how strums are detected. 'tap' = keys/touch/gamepad (timing only); 'mic' = guitar via microphone (timing + chord). */
+  inputMode: InputMode;
+  /** Preferred microphone (`MediaDeviceInfo.deviceId`); undefined = browser default. */
+  micDeviceId?: string;
+  /** 0..1 — higher picks up quieter strums (lower level gate). */
+  micSensitivity: number;
+  /**
+   * The player confirmed they're wearing headphones THIS app session (mic mode needs them:
+   * speaker bleed ruins detection). Never trusted from storage: always false after a reload.
+   */
+  headphonesConfirmed: boolean;
+  /** `latencyOffsetMs` was measured by the calibration step (for the current input mode). */
+  calibrated: boolean;
 }
+
+export type InputMode = 'tap' | 'mic';
 
 export const DEFAULT_SETTINGS: Settings = {
   reducedMotion: false,
@@ -155,6 +170,10 @@ export const DEFAULT_SETTINGS: Settings = {
   latencyOffsetMs: 0,
   difficulty: 'beginner',
   highwayTheme: 'neon',
+  inputMode: 'tap',
+  micSensitivity: 0.6,
+  headphonesConfirmed: false,
+  calibrated: false,
 };
 
 /** Progress messages from the analysis worker. */

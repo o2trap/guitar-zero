@@ -8,9 +8,12 @@ import { ResultsScreen } from './screens/ResultsScreen';
 import { SettingsScreen } from './screens/SettingsScreen';
 import { SongSelect } from './screens/SongSelect';
 import { TitleScreen } from './screens/TitleScreen';
+import { demoSongRecord } from './screens/tutorial/demoSong';
+import type { StepId } from './screens/tutorial/steps';
+import { TutorialScreen } from './screens/tutorial/TutorialScreen';
 import { YouTubeAddScreen } from './screens/youtube/YouTubeAddScreen';
-import { getSong, loadSettings, saveBest, saveSettings } from './storage/db';
-import { DEFAULT_SETTINGS, type Difficulty, type ScoreSummary, type Settings, type SongRecord } from './types';
+import { ACHIEVEMENT_LABELS, completeTutorial, DEFAULT_PROGRESS, getSong, loadProgress, loadSettings, saveBest, saveSettings, type Progress } from './storage/db';
+import { DEFAULT_SETTINGS, type Difficulty, type InputMode, type ScoreSummary, type Settings, type SongRecord } from './types';
 import { BeatBackground } from './ui/BeatBackground';
 import { startIdleBeat } from './ui/beat';
 import { ErrorBoundary } from './ui/ErrorBoundary';
@@ -24,8 +27,19 @@ export type Screen =
   | { id: 'songSelect'; focusSongId?: string; notice?: string }
   | { id: 'analyze'; file: File }
   | { id: 'youtube' }
-  | { id: 'play'; song: SongRecord; difficulty: Difficulty; run: number }
-  | { id: 'results'; song: SongRecord; difficulty: Difficulty; summary: ScoreSummary; newBest: boolean; practice: boolean };
+  | { id: 'tutorial'; startAt?: StepId; only?: boolean; returnTo?: 'menu' | 'settings' }
+  /** `buffer` + `tutorial`: the tutorial's generated practice song. */
+  | { id: 'play'; song: SongRecord; difficulty: Difficulty; run: number; buffer?: AudioBuffer; tutorial?: boolean }
+  | {
+      id: 'results';
+      song: SongRecord;
+      difficulty: Difficulty;
+      summary: ScoreSummary;
+      newBest: boolean;
+      practice: boolean;
+      input: InputMode;
+      tutorial?: { buffer: AudioBuffer; achievement: string | null };
+    };
 
 const MENU_BPM = 100;
 
@@ -33,6 +47,7 @@ export function App() {
   const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS);
   const [screen, setScreen] = useState<Screen>({ id: 'title' });
   const [crashKey, setCrashKey] = useState(0);
+  const [progress, setProgress] = useState<Progress | null>(null);
   const loaded = useRef(false);
 
   useEffect(() => {
@@ -40,6 +55,7 @@ export function App() {
       loaded.current = true;
       setSettings(s);
     });
+    void loadProgress().then(setProgress, () => setProgress(DEFAULT_PROGRESS));
   }, []);
 
   // Persist + apply settings.
@@ -76,8 +92,37 @@ export function App() {
     [go],
   );
 
+  const markTutorialDone = useCallback(async (): Promise<boolean> => {
+    try {
+      const r = await completeTutorial();
+      setProgress(r.progress);
+      return r.newAchievement;
+    } catch {
+      setProgress((p) => ({ ...(p ?? DEFAULT_PROGRESS), tutorialComplete: true }));
+      return false;
+    }
+  }, []);
+
+  /** The tutorial's practice song through the normal play engine, on Beginner. */
+  const playTutorial = useCallback((buffer: AudioBuffer) => go({ id: 'play', song: demoSongRecord(), difficulty: 'beginner', run: Date.now(), buffer, tutorial: true }), [go]);
+  const toTutorial = useCallback((startAt?: StepId) => go({ id: 'tutorial', startAt }), [go]);
+
   const finish = useCallback(
-    async (song: SongRecord, difficulty: Difficulty, r: PlayResult) => {
+    async (song: SongRecord, difficulty: Difficulty, r: PlayResult, tutorialBuffer?: AudioBuffer) => {
+      if (tutorialBuffer) {
+        const isNew = await markTutorialDone();
+        go({
+          id: 'results',
+          song,
+          difficulty,
+          summary: r.summary,
+          newBest: false,
+          practice: r.practice,
+          input: r.input,
+          tutorial: { buffer: tutorialBuffer, achievement: isNew ? ACHIEVEMENT_LABELS['tutorial-complete'] : null },
+        });
+        return;
+      }
       let newBest = false;
       if (!r.practice) {
         const s = r.summary;
@@ -90,9 +135,9 @@ export function App() {
           at: Date.now(),
         }).catch(() => false);
       }
-      go({ id: 'results', song, difficulty, summary: r.summary, newBest, practice: r.practice });
+      go({ id: 'results', song, difficulty, summary: r.summary, newBest, practice: r.practice, input: r.input });
     },
-    [go],
+    [go, markTutorialDone],
   );
 
   let content: JSX.Element;
@@ -101,11 +146,35 @@ export function App() {
       content = <TitleScreen onStart={toMenu} />;
       break;
     case 'menu':
-      content = <MainMenu onPlay={() => toSongs()} onSettings={() => go({ id: 'settings' })} onAbout={() => go({ id: 'about' })} onBack={() => go({ id: 'title' })} />;
+      content = (
+        <MainMenu
+          onPlay={() => toSongs()}
+          onTutorial={() => toTutorial()}
+          highlightTutorial={progress !== null && !progress.tutorialComplete}
+          onSettings={() => go({ id: 'settings' })}
+          onAbout={() => go({ id: 'about' })}
+          onBack={() => go({ id: 'title' })}
+        />
+      );
       break;
     case 'settings':
-      content = <SettingsScreen onBack={toMenu} />;
+      content = <SettingsScreen onBack={toMenu} onCalibrate={() => go({ id: 'tutorial', startAt: 'calibrate', only: true, returnTo: 'settings' })} />;
       break;
+    case 'tutorial': {
+      const back = screen.returnTo === 'settings' ? () => go({ id: 'settings' }) : toMenu;
+      content = (
+        <TutorialScreen
+          key={`${screen.startAt ?? ''}-${screen.only ? 1 : 0}`}
+          startAt={screen.startAt}
+          only={screen.only}
+          onExit={back}
+          onPlayPractice={playTutorial}
+          onSongSelect={() => toSongs()}
+          onComplete={() => void markTutorialDone()}
+        />
+      );
+      break;
+    }
     case 'about':
       content = <AboutScreen onBack={toMenu} />;
       break;
@@ -129,20 +198,23 @@ export function App() {
       break;
     case 'play': {
       const { song, difficulty } = screen;
+      const tb = screen.tutorial ? screen.buffer : undefined;
       content = (
         <PlayScreen
           key={screen.run}
           song={song}
           difficulty={difficulty}
-          onFinish={(r) => void finish(song, difficulty, r)}
-          onQuit={() => toSongs(song.id)}
-          onRestart={() => play(song, difficulty)}
+          buffer={screen.buffer}
+          onFinish={(r) => void finish(song, difficulty, r, tb)}
+          onQuit={() => (tb ? toTutorial('practice') : toSongs(song.id))}
+          onRestart={() => (tb ? playTutorial(tb) : play(song, difficulty))}
         />
       );
       break;
     }
     case 'results': {
       const { song, difficulty } = screen;
+      const tut = screen.tutorial;
       content = (
         <ResultsScreen
           song={song}
@@ -150,9 +222,11 @@ export function App() {
           summary={screen.summary}
           newBest={screen.newBest}
           practice={screen.practice}
-          onPlayAgain={() => play(song, difficulty)}
+          input={screen.input}
+          tutorial={tut ? { achievement: tut.achievement, onContinue: () => toTutorial('done') } : undefined}
+          onPlayAgain={() => (tut ? playTutorial(tut.buffer) : play(song, difficulty))}
           onTryLevel={(d) => play(song, d)}
-          onSongSelect={() => toSongs(song.id)}
+          onSongSelect={() => toSongs(tut ? undefined : song.id)}
         />
       );
       break;

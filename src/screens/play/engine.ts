@@ -11,6 +11,7 @@ import type { Judgement, LevelChart, ScoreSummary } from '../../types';
 import { pulseFromPhase } from '../../ui/beat';
 import type { RegisterResult } from '../../game/scoring';
 import { GameSession, Highway3D, type Judged } from './gameBridge';
+import type { InputClock, InputSource } from './input';
 import { stepRate } from './rates';
 import type { Transport } from './transport';
 import {
@@ -109,7 +110,15 @@ export class PlayEngine {
   private latencyMs: number;
   /** Song seconds per beat (for the "change coming" cue). */
   private readonly beatPeriod: number;
+  private readonly inputOffs = new Set<() => void>();
   readonly webgl: boolean;
+  /** What input sources need to time-stamp strums (see input.ts). */
+  readonly inputClock: InputClock = {
+    songNow: () => this.songTime(),
+    rate: () => this.speed,
+    latencyMs: () => this.latencyMs,
+    accepting: () => this.state === 'playing' || this.state === 'countin',
+  };
 
   constructor(o: EngineOptions) {
     this.o = o;
@@ -295,13 +304,37 @@ export class PlayEngine {
     this.o.callbacks.onJudgement(judgement, result.callouts);
   }
 
-  /** Player strummed. `eventTimeStamp` = DOM event.timeStamp, used to back-date the input. */
+  /** Player strummed (tap path). `eventTimeStamp` = DOM event.timeStamp, used to back-date the input. */
   strum(eventTimeStamp?: number): void {
     if (this.state !== 'playing' && this.state !== 'countin') return;
     const raw = inputSongTime(this.songTime(), performance.now(), eventTimeStamp, this.speed);
-    const j = this.session.strum(applyLatency(raw, this.latencyMs, this.speed));
+    this.strumAt(applyLatency(raw, this.latencyMs, this.speed));
+  }
+
+  /**
+   * A strum at song time `songTime` (latency already applied by the input
+   * source). `chordOk`: mic chord check result; undefined = tap (timing only).
+   */
+  strumAt(songTime: number, chordOk?: boolean): void {
+    if (this.state !== 'playing' && this.state !== 'countin') return;
+    const j = this.session.strum(songTime, chordOk);
     if (j) this.feedback(j);
     else sfx.play('click', 0.25);
+  }
+
+  /** Feed strums from an input source (tap or mic) into this run. Returns a detach function. */
+  attachInput(src: InputSource): () => void {
+    const off = src.onStrum((t, ok) => this.strumAt(t, ok));
+    this.inputOffs.add(off);
+    return () => {
+      off();
+      this.inputOffs.delete(off);
+    };
+  }
+
+  /** Good window half-width (s) of this level. */
+  get goodWindow(): number {
+    return this.session.goodWindow;
   }
 
   /** Spend a full Zero meter (Zero Mode = double points for a while). */
@@ -411,6 +444,8 @@ export class PlayEngine {
 
   dispose(): void {
     cancelAnimationFrame(this.raf);
+    for (const off of [...this.inputOffs]) off();
+    this.inputOffs.clear();
     this.offEnded();
     this.t.dispose();
     this.highway?.dispose();

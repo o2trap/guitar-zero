@@ -12,10 +12,23 @@ const DB_NAME = 'guitar-zero';
 /** v2: charts carry per-level data (`chart.levels`); old records are upgraded lazily on read. */
 const DB_VERSION = 2;
 const SETTINGS_KEY = 'settings';
+/** Player progress lives next to the settings (same store, own key): no schema bump needed. */
+const PROGRESS_KEY = 'progress';
+
+/** Player progress (stage 3: tutorial; stage 5 grows achievements/unlocks). */
+export interface Progress {
+  tutorialComplete: boolean;
+  /** Achievement ids, in the order earned. Stage 3 placeholder: 'tutorial-complete'. */
+  achievements: string[];
+}
+
+export const DEFAULT_PROGRESS: Progress = { tutorialComplete: false, achievements: [] };
+
+export const ACHIEVEMENT_LABELS: Record<string, string> = { 'tutorial-complete': 'Tutorial complete' };
 
 interface GZSchema extends DBSchema {
   songs: { key: string; value: SongRecord; indexes: { createdAt: number } };
-  settings: { key: string; value: Settings };
+  settings: { key: string; value: Settings | Progress };
 }
 
 let dbPromise: Promise<IDBPDatabase<GZSchema>> | null = null;
@@ -177,12 +190,47 @@ export function sanitizeSettings(raw: Partial<Settings> | undefined | null): Set
     latencyOffsetMs: Math.round(clamp(r.latencyOffsetMs, -200, 200, d.latencyOffsetMs)),
     difficulty: DIFFICULTIES.includes(r.difficulty as Difficulty) ? (r.difficulty as Difficulty) : d.difficulty,
     highwayTheme: typeof r.highwayTheme === 'string' ? r.highwayTheme : d.highwayTheme,
+    // Stage 3 fields: settings saved by stages 1–2 simply don't have them (defaults apply).
+    inputMode: r.inputMode === 'mic' || r.inputMode === 'tap' ? r.inputMode : d.inputMode,
+    ...(typeof r.micDeviceId === 'string' && r.micDeviceId ? { micDeviceId: r.micDeviceId } : {}),
+    micSensitivity: clamp(r.micSensitivity, 0, 1, d.micSensitivity),
+    // Session-only: the headphones question is asked again after every reload.
+    headphonesConfirmed: false,
+    calibrated: typeof r.calibrated === 'boolean' ? r.calibrated : d.calibrated,
   };
+}
+
+/** Settings as they come back from storage (old shapes upgraded, bad values dropped). */
+export function migrateStoredSettings(raw: unknown): Settings {
+  return sanitizeSettings(raw && typeof raw === 'object' ? (raw as Partial<Settings>) : undefined);
+}
+
+export function sanitizeProgress(raw: unknown): Progress {
+  const r = (raw && typeof raw === 'object' ? raw : {}) as Partial<Progress>;
+  const achievements = Array.isArray(r.achievements) ? [...new Set(r.achievements.filter((a): a is string => typeof a === 'string'))] : [];
+  return { tutorialComplete: r.tutorialComplete === true, achievements };
+}
+
+export async function loadProgress(): Promise<Progress> {
+  try {
+    return sanitizeProgress(await (await db()).get('settings', PROGRESS_KEY));
+  } catch {
+    return { ...DEFAULT_PROGRESS, achievements: [] };
+  }
+}
+
+/** Mark the tutorial done and award its achievement. Resolves with the new progress (and whether the achievement is new). */
+export async function completeTutorial(): Promise<{ progress: Progress; newAchievement: boolean }> {
+  const prev = await loadProgress();
+  const newAchievement = !prev.achievements.includes('tutorial-complete');
+  const progress: Progress = { tutorialComplete: true, achievements: newAchievement ? [...prev.achievements, 'tutorial-complete'] : prev.achievements };
+  await (await db()).put('settings', progress, PROGRESS_KEY);
+  return { progress, newAchievement };
 }
 
 export async function loadSettings(): Promise<Settings> {
   try {
-    return sanitizeSettings(await (await db()).get('settings', SETTINGS_KEY));
+    return migrateStoredSettings(await (await db()).get('settings', SETTINGS_KEY));
   } catch {
     return { ...DEFAULT_SETTINGS };
   }

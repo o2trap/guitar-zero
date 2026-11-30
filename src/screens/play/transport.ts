@@ -32,6 +32,11 @@ export interface Transport {
   readonly stalled: boolean;
   /** `play(negative)` runs a silent pre-roll on the same clock. */
   readonly leadIn: boolean;
+  /**
+   * The AudioContext song time is computed from, if any (Web Audio transport).
+   * Lets a mic on the same context map strum times exactly (input.ts). Null = other clock (YouTube).
+   */
+  readonly clockContext?: { readonly currentTime: number } | null;
   /** Called when the media reaches its end by itself. Returns an unsubscribe. */
   onEnded(cb: () => void): () => void;
   /** 0..1 music volume. */
@@ -54,6 +59,10 @@ export class BufferTransport implements Transport {
   readonly pitchPreserved = false;
   readonly stalled = false;
   readonly leadIn = true;
+
+  get clockContext(): AudioContext {
+    return this.ctx;
+  }
 
   constructor(ctx: AudioContext, buffer: AudioBuffer, volume = 1) {
     this.ctx = ctx;
@@ -266,6 +275,7 @@ export class YouTubeTransport implements Transport {
   private readonly unsub: unknown;
   readonly pitchPreserved = true;
   readonly leadIn = false;
+  readonly clockContext = null;
 
   constructor(player: VideoPlayerLike, clock: VideoClockLike, duration = 0) {
     this.player = player;

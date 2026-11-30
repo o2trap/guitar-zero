@@ -58,6 +58,11 @@ export class GameSession {
   private readonly strums: StrumNote[];
   private readonly windows: TimingWindows;
 
+  /** Good window half-width (s) for this level (the mic uses it to pick the expected chord). */
+  get goodWindow(): number {
+    return this.windows.good;
+  }
+
   constructor(level: LevelChart) {
     this.strums = level.strums;
     this.windows = windowsFor(level.difficulty);
@@ -69,9 +74,12 @@ export class GameSession {
     return { index: m.index, judgement: m.judgement, change: m.change, result: this.keeper.register(m) };
   }
 
-  /** Strum at song time `t` (latency already applied). Null = ghost strum. Tap mode: chordOk stays undefined. */
-  strum(t: number): Judged | null {
-    const m = this.matcher.hit(t, undefined);
+  /**
+   * Strum at song time `t` (latency already applied). Null = ghost strum.
+   * `chordOk`: from the mic's chord check (true/false); undefined in tap mode (timing only).
+   */
+  strum(t: number, chordOk?: boolean): Judged | null {
+    const m = this.matcher.hit(t, chordOk);
     return m ? this.register(m) : null;
   }
 
