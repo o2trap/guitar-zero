@@ -1,0 +1,161 @@
+/**
+ * Shared contracts for Guitar Zero. Every module imports from here.
+ * All times are in SONG TIME (seconds from the start of the original recording),
+ * never wall-clock time.
+ */
+
+/** Chord label as produced by analysis: root (sharps only) + optional quality, e.g. "C", "F#m", "A#". "N" = no chord. */
+export type ChordLabel = string;
+
+export interface ChordEvent {
+  /** Start, in song seconds. */
+  time: number;
+  /** Length, in song seconds. */
+  duration: number;
+  chord: ChordLabel;
+  /** 0..1 detection confidence (optional). */
+  strength?: number;
+}
+
+export interface BeatInfo {
+  bpm: number;
+  /** Beat positions in song seconds. */
+  beats: number[];
+  confidence: number;
+}
+
+/**
+ * Per-song levels. Every analysed song gets all three.
+ * - beginner: main chords only (simplified to major/minor triads), few changes, one strum per chord change, wide timing.
+ * - advanced: most chord changes, strum on beats 1 and 3 (half notes), medium timing.
+ * - pro: every detected change, strum on every beat (8th notes when tempo < ~100 bpm), tight timing.
+ */
+export type Difficulty = 'beginner' | 'advanced' | 'pro';
+
+export const DIFFICULTIES: readonly Difficulty[] = ['beginner', 'advanced', 'pro'] as const;
+
+export const DIFFICULTY_LABELS: Record<Difficulty, string> = {
+  beginner: 'Beginner',
+  advanced: 'Advanced',
+  pro: 'Pro',
+};
+
+/** A single strum the player must hit, in song time. */
+export interface StrumNote {
+  time: number;
+  /** Chord that should be sounding when strumming. */
+  chord: ChordLabel;
+  /** True for the first strum of a new chord (shown bigger on the highway). */
+  isChange: boolean;
+}
+
+/** Playable chart for one level: chords drive the cards/diagrams, strums are the scored targets. */
+export interface LevelChart {
+  difficulty: Difficulty;
+  chords: ChordEvent[];
+  strums: StrumNote[];
+}
+
+export type SongSource = 'file' | 'youtube';
+
+export interface Chart {
+  /** Raw analysis output (every detected change). */
+  chords: ChordEvent[];
+  beat: BeatInfo;
+  /** Song length in seconds. */
+  duration: number;
+  /** All three levels, generated once at analysis time and stored with the song. */
+  levels: Record<Difficulty, LevelChart>;
+  /** Analysis version, bump to invalidate caches. */
+  version: number;
+}
+
+export interface SongRecord {
+  /** SHA-256 of file bytes (file) or `yt:<videoId>` (youtube). */
+  id: string;
+  source: SongSource;
+  title: string;
+  artist?: string;
+  /** data: URL or blob-free URL for album art; optional. */
+  art?: string;
+  chart: Chart;
+  /** Original audio for file songs (kept so we can replay without re-upload). */
+  audio?: Blob;
+  createdAt: number;
+  best: Partial<Record<Difficulty, BestScore>>;
+}
+
+export interface BestScore {
+  score: number;
+  accuracy: number;
+  grade: Grade;
+  stars: number;
+  maxCombo: number;
+  at: number;
+}
+
+export type Judgement = 'perfect' | 'good' | 'miss';
+export type Grade = 'S' | 'A' | 'B' | 'C';
+
+export interface TimingWindows {
+  /** Half-width in seconds of the Perfect window. */
+  perfect: number;
+  /** Half-width in seconds of the Good window. */
+  good: number;
+}
+
+export interface ChangeSummary {
+  /** Chord changes hit on time with the right chord (or on time when chords aren't checked). */
+  clean: number;
+  missed: number;
+  total: number;
+  /** 0..1 */
+  accuracy: number;
+  /** False when no chord detection was available (tap mode) — changes were judged on timing only. */
+  chordChecked: boolean;
+}
+
+export interface ScoreSummary {
+  score: number;
+  maxCombo: number;
+  /** Strum timing tallies. */
+  perfect: number;
+  good: number;
+  miss: number;
+  /** Number of strum targets. */
+  total: number;
+  /** 0..1 strum timing accuracy: (perfect + 0.5*good) / total. */
+  strumAccuracy: number;
+  /** Chord-change track. */
+  changes: ChangeSummary;
+  /** 0..1 overall = 0.6*strumAccuracy + 0.4*changes.accuracy. Grade and stars come from this. */
+  accuracy: number;
+  grade: Grade;
+  stars: number;
+}
+
+export interface Settings {
+  reducedMotion: boolean;
+  colorBlind: boolean;
+  /** 0..1 */
+  effectsVolume: number;
+  /** 0..1 */
+  musicVolume: number;
+  /** Milliseconds added to input timestamps (positive = player is late). */
+  latencyOffsetMs: number;
+  difficulty: Difficulty;
+  highwayTheme: string;
+}
+
+export const DEFAULT_SETTINGS: Settings = {
+  reducedMotion: false,
+  colorBlind: false,
+  effectsVolume: 0.7,
+  musicVolume: 0.9,
+  latencyOffsetMs: 0,
+  difficulty: 'beginner',
+  highwayTheme: 'neon',
+};
+
+/** Progress messages from the analysis worker. */
+export type AnalysisProgress = { stage: 'decode' | 'beats' | 'chroma' | 'chords' | 'done'; progress: number };

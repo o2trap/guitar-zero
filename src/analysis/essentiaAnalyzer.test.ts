@@ -1,0 +1,116 @@
+import { beforeAll, describe, expect, it } from 'vitest';
+import essentiaPkg from 'essentia.js';
+import type { AnalysisProgress, ChordEvent } from '../types';
+import type { EssentiaInstance, EssentiaWASMModule } from './essentiaTypes';
+import { ANALYSIS_VERSION, analyzeSamples } from './essentiaAnalyzer';
+import { clickTrack, strummedProgression } from './testSynth';
+
+let essentia: EssentiaInstance;
+let wasm: EssentiaWASMModule;
+
+beforeAll(() => {
+  wasm = essentiaPkg.EssentiaWASM as EssentiaWASMModule;
+  essentia = new essentiaPkg.Essentia(essentiaPkg.EssentiaWASM) as EssentiaInstance;
+});
+
+const chordsOnly = (events: ChordEvent[]) => events.filter((e) => e.chord !== 'N');
+
+function expectWellFormed(events: ChordEvent[], duration: number) {
+  for (let i = 0; i < events.length; i++) {
+    const e = events[i];
+    expect(e.duration).toBeGreaterThan(0);
+    expect(e.time).toBeGreaterThanOrEqual(0);
+    expect(e.time + e.duration).toBeLessThanOrEqual(duration + 1e-6);
+    if (i > 0) expect(e.time).toBeGreaterThanOrEqual(events[i - 1].time + events[i - 1].duration - 1e-9);
+  }
+}
+
+describe('analyzeSamples (synthetic audio)', () => {
+  it('detects C-G-Am-F with boundaries within 0.25 s', () => {
+    const sr = 44100;
+    const x = strummedProgression(['C', 'G', 'Am', 'F'], { sampleRate: sr, chordSeconds: 2, noise: 0.02 });
+    const progress: AnalysisProgress[] = [];
+    const chart = analyzeSamples(essentia, wasm, x, sr, (p) => progress.push(p));
+
+    expect(chart.version).toBe(ANALYSIS_VERSION);
+    expect(chart.duration).toBeCloseTo(8, 5);
+    expectWellFormed(chart.chords, chart.duration);
+
+    const evs = chordsOnly(chart.chords);
+    expect(evs.map((e) => e.chord)).toEqual(['C', 'G', 'Am', 'F']);
+    [2, 4, 6].forEach((t, i) => expect(Math.abs(evs[i + 1].time - t)).toBeLessThanOrEqual(0.25));
+    for (const e of evs) {
+      expect(e.strength).toBeGreaterThan(0);
+      expect(e.strength).toBeLessThanOrEqual(1);
+    }
+
+    // All three levels are filled. (Beginner merges these 1-bar chords: it wants ~2 bars apart.)
+    for (const d of ['beginner', 'advanced', 'pro'] as const) {
+      const lvl = chart.levels[d];
+      expect(lvl.difficulty).toBe(d);
+      expect(lvl.strums.length).toBeGreaterThan(0);
+      expect(lvl.strums[0]).toMatchObject({ chord: lvl.chords[0].chord, isChange: true });
+    }
+    expect(chart.levels.pro.chords.map((e) => e.chord)).toEqual(['C', 'G', 'Am', 'F']);
+    expect(chart.levels.advanced.chords.map((e) => e.chord)).toEqual(['C', 'G', 'Am', 'F']);
+    expect(chart.levels.beginner.chords.length).toBeLessThanOrEqual(2);
+    expect(chart.levels.beginner.strums.length).toBeLessThanOrEqual(chart.levels.advanced.strums.length);
+    expect(chart.levels.advanced.strums.length).toBeLessThanOrEqual(chart.levels.pro.strums.length);
+
+    // Progress: overall fraction, monotonic, ends with done = 1.
+    expect(progress.length).toBeGreaterThan(3);
+    for (let i = 1; i < progress.length; i++) expect(progress[i].progress).toBeGreaterThanOrEqual(progress[i - 1].progress);
+    expect(progress[progress.length - 1]).toEqual({ stage: 'done', progress: 1 });
+    const stages = new Set(progress.map((p) => p.stage));
+    for (const s of ['decode', 'beats', 'chroma', 'chords', 'done']) expect(stages.has(s as AnalysisProgress['stage'])).toBe(true);
+  });
+
+  it('detects sharp chords (F#m -> D -> A# -> C#m)', () => {
+    const x = strummedProgression(['F#m', 'D', 'A#', 'C#m'], { chordSeconds: 2, seed: 3 });
+    const chart = analyzeSamples(essentia, wasm, x, 44100);
+    const evs = chordsOnly(chart.chords);
+    expect(evs.map((e) => e.chord)).toEqual(['F#m', 'D', 'A#', 'C#m']);
+    [2, 4, 6].forEach((t, i) => expect(Math.abs(evs[i + 1].time - t)).toBeLessThanOrEqual(0.25));
+  });
+
+  it('resamples 48 kHz input and reports song time in seconds of the original', () => {
+    const sr = 48000;
+    const x = strummedProgression(['G', 'Em', 'C', 'D'], { sampleRate: sr, chordSeconds: 2, seed: 5 });
+    const chart = analyzeSamples(essentia, wasm, x, sr);
+    expect(chart.duration).toBeCloseTo(8, 5);
+    const evs = chordsOnly(chart.chords);
+    expect(evs.map((e) => e.chord)).toEqual(['G', 'Em', 'C', 'D']);
+    [2, 4, 6].forEach((t, i) => expect(Math.abs(evs[i + 1].time - t)).toBeLessThanOrEqual(0.25));
+  });
+
+  it('finds a sane tempo on a click track (128 bpm +-3)', () => {
+    const x = clickTrack(128, 20);
+    const chart = analyzeSamples(essentia, wasm, x, 44100);
+    expect(Math.abs(chart.beat.bpm - 128)).toBeLessThanOrEqual(3);
+    expect(chart.beat.confidence).toBeGreaterThan(0);
+    expect(chart.beat.confidence).toBeLessThanOrEqual(1);
+    expect(chart.beat.beats.length).toBeGreaterThan(30);
+    const ibis = chart.beat.beats.slice(1).map((b, i) => b - chart.beat.beats[i]).sort((a, b) => a - b);
+    expect(ibis[ibis.length >> 1]).toBeCloseTo(60 / 128, 1);
+    // Click track has no harmony worth charting beyond noise; silence between clicks is fine.
+    expectWellFormed(chart.chords, chart.duration);
+  });
+
+  it('labels silence as N and handles very short input', () => {
+    const sr = 44100;
+    const tone = strummedProgression(['C'], { chordSeconds: 2 });
+    const x = new Float32Array(sr * 5);
+    x.set(tone, sr * 2); // 2 s silence, 2 s C, 1 s silence
+    const chart = analyzeSamples(essentia, wasm, x, sr);
+    expectWellFormed(chart.chords, chart.duration);
+    expect(chart.chords[0].chord).toBe('N');
+    const c = chordsOnly(chart.chords);
+    expect(c.map((e) => e.chord)).toEqual(['C']);
+    expect(Math.abs(c[0].time - 2)).toBeLessThanOrEqual(0.25);
+
+    const tiny = analyzeSamples(essentia, wasm, new Float32Array(1000), sr);
+    expect(tiny.chords).toEqual([]);
+    expect(tiny.levels.pro).toEqual({ difficulty: 'pro', chords: [], strums: [] });
+    expect(tiny.beat.confidence).toBe(0);
+  });
+});
