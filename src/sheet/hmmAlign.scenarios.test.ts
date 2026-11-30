@@ -23,7 +23,9 @@ const struct = {} as Record<Mix, Analysed>;
 const intro = {} as Record<Mix, Analysed>;
 const MIXES: Mix[] = ['clean', 'dense'];
 
-beforeAll(() => {
+beforeAll(async () => {
+  // Yield between songs: these loops are CPU-heavy and a >60 s synchronous stretch starves
+  // vitest's worker RPC ("Timeout calling onTaskUpdate") on slower CI machines.
   const wasm = essentiaPkg.EssentiaWASM as EssentiaWASMModule;
   const essentia = new essentiaPkg.Essentia(essentiaPkg.EssentiaWASM) as EssentiaInstance;
   const run = (c: ReturnType<typeof alignCase>): Analysed => {
@@ -32,7 +34,9 @@ beforeAll(() => {
   };
   for (const mix of MIXES) {
     struct[mix] = run(alignCase(STRUCT_SONG, mix));
+    await new Promise((r) => setImmediate(r));
     intro[mix] = run(alignCase(INTRO_SONG, mix));
+    await new Promise((r) => setImmediate(r));
   }
 }, 240_000);
 

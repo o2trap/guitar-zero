@@ -26,7 +26,9 @@ interface Analysed {
 }
 const cases: Record<'clean' | 'dense', Analysed[]> = { clean: [], dense: [] };
 
-beforeAll(() => {
+beforeAll(async () => {
+  // Yield between songs: these loops are CPU-heavy and a >60 s synchronous stretch starves
+  // vitest's worker RPC ("Timeout calling onTaskUpdate") on slower CI machines.
   const wasm = essentiaPkg.EssentiaWASM as EssentiaWASMModule;
   const essentia = new essentiaPkg.Essentia(essentiaPkg.EssentiaWASM) as EssentiaInstance;
   for (const mix of ['clean', 'dense'] as const) {
@@ -36,6 +38,7 @@ beforeAll(() => {
       const song = renderEvalCase(c);
       const raw = analyzeRaw(essentia, wasm, song.samples, song.sampleRate, undefined, { includeScores: true });
       cases[mix].push({ c, song, raw });
+      await new Promise((r) => setImmediate(r));
     }
   }
 }, 240_000);
