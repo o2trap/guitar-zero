@@ -10,6 +10,9 @@
  * `import url from './mic-worklet.ts?worker&url'`. Must not import anything at runtime.
  */
 
+// Type-only (erased at build time): makes this file a module and documents the block shape.
+export type { MicBlockMessage } from './messages';
+
 declare const currentFrame: number;
 declare class AudioWorkletProcessor {
   readonly port: MessagePort;
@@ -21,6 +24,7 @@ declare function registerProcessor(
 ): void;
 
 class MicProcessor extends AudioWorkletProcessor {
+  private readonly blockFrames: number;
   private buf: Float32Array;
   private filled = 0;
   private startFrame = 0;
@@ -30,7 +34,8 @@ class MicProcessor extends AudioWorkletProcessor {
   constructor(options: { processorOptions?: { blockFrames?: number } }) {
     super(options);
     const requested = Math.floor(options?.processorOptions?.blockFrames ?? 512);
-    this.buf = new Float32Array(Math.max(128, Math.min(8192, requested)));
+    this.blockFrames = Math.max(128, Math.min(8192, requested));
+    this.buf = new Float32Array(this.blockFrames);
     this.out = this.port;
     this.port.onmessage = (e: MessageEvent) => {
       const d = e.data as { type?: string; port?: MessagePort } | string;
@@ -53,7 +58,8 @@ class MicProcessor extends AudioWorkletProcessor {
       if (this.filled === this.buf.length) {
         const samples = this.buf;
         this.out.postMessage({ samples, frame: this.startFrame }, [samples.buffer]);
-        this.buf = new Float32Array(samples.length);
+        // NB: `samples` is detached now (length 0) — size the new buffer from the saved length.
+        this.buf = new Float32Array(this.blockFrames);
         this.filled = 0;
       }
     }
