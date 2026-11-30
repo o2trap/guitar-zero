@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import { useMenuNav } from '../../ui/useMenuNav';
+import type { MicStatus } from '../play/micBridge';
 import { micErrorHelp, type MicErrorCode } from '../play/micHelp';
 
 export interface StepAction {
@@ -37,6 +38,14 @@ export function StepTitle({ kicker, children }: { kicker?: string; children: Rea
       <h2 className="gz-tut__heading">{children}</h2>
     </header>
   );
+}
+
+/** "Stay quiet…" while the mic learns the noise floor; "Reconnecting…" after a device drop. */
+export function MicStatusNote({ status }: { status: MicStatus | null }) {
+  if (status === 'learning') return <p className="gz-tut__quiet gz-pulse" role="status">Stay quiet a moment — measuring the room noise…</p>;
+  if (status === 'reconnecting') return <p className="gz-warn" role="status">Mic disconnected — reconnecting…</p>;
+  if (status === 'ended') return <p className="gz-warn" role="status">The mic stopped. Check it's plugged in, then try again.</p>;
+  return null;
 }
 
 /** MicError explanation with how to fix it. */

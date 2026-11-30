@@ -2,10 +2,10 @@ import { describe, expect, it } from 'vitest';
 import { beatHits, clickPlan, describeCalibration, inputsInWindow, toLatencySetting } from './calibrate';
 
 describe('calibration helpers', () => {
-  it('plans 4 count-in + 8 clicks at 90 bpm', () => {
+  it('plans 4 count-in + 16 clicks at 90 bpm', () => {
     const p = clickPlan(10);
     expect(p.countIn).toHaveLength(4);
-    expect(p.beats).toHaveLength(8);
+    expect(p.beats).toHaveLength(16);
     expect(p.period).toBeCloseTo(60 / 90);
     expect(p.beats[0]).toBeCloseTo(10 + 4 * (60 / 90));
     expect(p.beats[7] - p.beats[0]).toBeCloseTo(7 * (60 / 90));
@@ -13,8 +13,8 @@ describe('calibration helpers', () => {
 
   it('keeps only inputs that can belong to the scored beats', () => {
     const p = clickPlan(0);
-    const inputs = [p.countIn[3] + 0.05, p.beats[0] - 0.1, p.beats[3] + 0.06, p.beats[7] + 0.4, p.beats[7] + 2];
-    expect(inputsInWindow(inputs, p)).toEqual([p.beats[0] - 0.1, p.beats[3] + 0.06, p.beats[7] + 0.4]);
+    const inputs = [p.countIn[3] + 0.05, p.beats[0] - 0.1, p.beats[3] + 0.06, p.beats[15] + 0.4, p.beats[15] + 2];
+    expect(inputsInWindow(inputs, p)).toEqual([p.beats[0] - 0.1, p.beats[3] + 0.06, p.beats[15] + 0.4]);
   });
 
   it('scores each beat by its nearest input (ms, signed) or null', () => {

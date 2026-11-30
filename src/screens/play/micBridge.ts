@@ -7,7 +7,8 @@
  *   startMic(opts?: { deviceId?, ctx?, difficulty? }): Promise<MicInput>
  *     — we pass the game's shared AudioContext (`getAudioContext()`), so mic
  *       times are on the Web Audio transport's clock (exact mapping, input.ts).
- *   MicInput { ctx, level(), onStrum(cb) → unsub, setExpectedChordProvider(fn), stop() }
+ *   MicInput { ctx, level(), onStrum(cb) → unsub, onOnset(cb), onStatus(cb), status(),
+ *              setExpectedChordProvider(fn — gets RAW ctxTime), stop() }
  *   Strum { ctxTime, strength, chord, chordOk?, confidence }
  *   MicError { code: 'denied' | 'no-device' | 'insecure' | 'unsupported' | 'failed' }
  *   estimateLatency(clickTimes, onsetTimes) → { offsetMs, jitterMs, matched, ok }
@@ -21,10 +22,17 @@ import type { MicLike } from './input';
 
 export { micErrorCode, micErrorHelp, type MicErrorCode } from './micHelp';
 
+export type MicStatus = 'learning' | 'listening' | 'reconnecting' | 'ended';
+
 /** What the screens use: the contract's MicInput, as seen through `input.ts`'s MicLike. */
 export interface MicHandle extends MicLike {
   readonly ctx: AudioContext;
   stop(): void;
+  /** Instant onset (~30 ms after the attack, no chord), same clock as Strum.ctxTime. Used by calibration. */
+  onOnset(cb: (o: { time: number; strength: number }) => void): () => void;
+  /** 'learning' = measuring the noise floor (first ~1 s, after reconnect): no strums reported. */
+  onStatus(cb: (s: MicStatus) => void): () => void;
+  status(): MicStatus;
 }
 
 export interface LatencyEstimate {
@@ -63,7 +71,8 @@ const real: MicDeps = {
     const o: StartMicOptions = { deviceId: opts.deviceId, difficulty: opts.difficulty, ctx: getAudioContext() ?? undefined };
     const m: MicInput = await startMic(o);
     keepRunning(m.ctx);
-    return m as unknown as MicHandle;
+    const h: MicHandle = m; // type-checks the real MicInput against what the UI relies on
+    return h;
   },
   estimateLatency: (c, o) => estimateLatency(c, o),
 };

@@ -8,7 +8,12 @@
 
 export const CAL_BPM = 90;
 export const CAL_COUNT_IN = 4;
-export const CAL_BEATS = 8;
+/**
+ * 16 scored clicks (~11 s): `estimateLatency` needs ≥ 6 matches and ≥ half the
+ * clicks, so 16 leaves room for a few missed strums (the mic module's author
+ * asked for ≥ 16; the original brief said 8).
+ */
+export const CAL_BEATS = 16;
 /** Settings.latencyOffsetMs is clamped to this (db.ts sanitizeSettings). */
 export const MAX_OFFSET_MS = 200;
 

@@ -6,12 +6,12 @@ import { HeadphonesIcon, HeadphonesWhy } from '../../ui/HeadphonesGate';
 import { useSettings } from '../../ui/SettingsContext';
 import type { MicStrum } from '../play/input';
 import { LevelMeter } from '../play/LevelMeter';
-import { useMic } from '../play/useMic';
+import { useMic, useMicStatus } from '../play/useMic';
 import { CalibrationStep } from './CalibrationStep';
 import { ChordCheckStep } from './ChordCheckStep';
 import { demoBacking } from './demoAudio';
 import { DEMO_BPM, DEMO_PROGRESSION, DEMO_TITLE, demoDuration } from './demoSong';
-import { MicErrorHelp, StepActions, StepTitle } from './StepParts';
+import { MicErrorHelp, MicStatusNote, StepActions, StepTitle } from './StepParts';
 import { currentStep, initialTutorial, inputModePatch, STEP_LABELS, tutorialReducer, type StepId } from './steps';
 
 /**
@@ -190,6 +190,7 @@ function MicStep({
   const [lastChord, setLastChord] = useState<string | null>(null);
   const loud = useRef(false);
   const m = mic.mic;
+  const status = useMicStatus(m);
   useEffect(() => {
     if (!m) return;
     m.setExpectedChordProvider(() => null);
@@ -209,6 +210,7 @@ function MicStep({
       {mic.error && <MicErrorHelp code={mic.error} />}
       {m && (
         <>
+          <MicStatusNote status={status} />
           <LevelMeter
             mic={m}
             sensitivity={sensitivity}

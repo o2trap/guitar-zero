@@ -49,10 +49,10 @@ export function LevelMeter({
   useLevelVar(ref, mic, onLevel);
   const gate = levelToMeter(minLevelFor(sensitivity));
   return (
-    <div ref={ref} className={`gz-level ${mic ? '' : 'is-off'}`} role="meter" aria-label={label} aria-valuemin={0} aria-valuemax={1} style={{ ['--gate' as string]: gate.toFixed(3) }}>
-      <div className="gz-level__track">
-        <div className="gz-level__fill" />
-        <div className="gz-level__gate" title="Strums quieter than this are ignored" />
+    <div ref={ref} className={`gz-vu ${mic ? '' : 'is-off'}`} role="meter" aria-label={label} aria-valuemin={0} aria-valuemax={1} style={{ ['--gate' as string]: gate.toFixed(3) }}>
+      <div className="gz-vu__track">
+        <div className="gz-vu__fill" />
+        <div className="gz-vu__gate" title="Strums quieter than this are ignored" />
       </div>
     </div>
   );

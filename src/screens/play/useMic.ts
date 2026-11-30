@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { micDeps, micErrorCode, type MicErrorCode, type MicHandle } from './micBridge';
+import { micDeps, micErrorCode, type MicErrorCode, type MicHandle, type MicStatus } from './micBridge';
 
 export interface MicState {
   mic: MicHandle | null;
@@ -68,6 +68,20 @@ export function useMic(deviceId: string | undefined): MicState & { start: () => 
   useEffect(() => close, [close]);
 
   return { ...state, start, stop };
+}
+
+/** The mic's status ('learning' = measuring the noise floor: ask the player to stay quiet). */
+export function useMicStatus(mic: Pick<MicHandle, 'status' | 'onStatus'> | null): MicStatus | null {
+  const [status, setStatus] = useState<MicStatus | null>(null);
+  useEffect(() => {
+    if (!mic) {
+      setStatus(null);
+      return;
+    }
+    setStatus(mic.status());
+    return mic.onStatus(setStatus);
+  }, [mic]);
+  return status;
 }
 
 /** Audio inputs (labels only appear once mic permission was granted). */

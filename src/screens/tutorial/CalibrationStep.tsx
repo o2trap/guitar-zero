@@ -6,8 +6,9 @@ import { subscribePad } from '../../ui/gamepad';
 import { useSettings } from '../../ui/SettingsContext';
 import { CtxPerfMap } from '../play/input';
 import { micDeps, type LatencyEstimate, type MicErrorCode, type MicHandle } from '../play/micBridge';
+import { useMicStatus } from '../play/useMic';
 import { beatHits, CAL_BEATS, CAL_BPM, CAL_COUNT_IN, clickPlan, describeCalibration, inputsInWindow, toLatencySetting, type ClickPlan } from './calibrate';
-import { MicErrorHelp, StepActions, StepTitle } from './StepParts';
+import { MicErrorHelp, MicStatusNote, StepActions, StepTitle } from './StepParts';
 
 type Phase = 'intro' | 'run' | 'result';
 
@@ -61,9 +62,18 @@ export function CalibrationStep({
   const [result, setResult] = useState<Result | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [run, setRun] = useState(0);
+  // Buttons ignore keys for a moment after the result appears: an extra tap on Space must not hit "Try again".
+  const [armed, setArmed] = useState(true);
+  useEffect(() => {
+    if (phase !== 'result') return;
+    setArmed(false);
+    const t = window.setTimeout(() => setArmed(true), 900);
+    return () => window.clearTimeout(t);
+  }, [phase]);
   const pulseRef = useRef<HTMLDivElement>(null);
   const tapRef = useRef<((perfMs: number) => void) | null>(null);
   const needMic = mode === 'mic';
+  const micStatus = useMicStatus(needMic ? mic : null);
 
   useEffect(() => {
     if (needMic && !mic && !micError && !micStarting) startMic();
@@ -103,7 +113,8 @@ export function CalibrationStep({
     let offMic = () => {};
     if (needMic && mic) {
       mic.setExpectedChordProvider(() => null);
-      offMic = mic.onStrum((s) => add(mic.ctx === ctx ? s.ctxTime : shared.ctxAt(micMap.perfAt(s.ctxTime))));
+      // Onsets (~30 ms after the attack, no chord needed: muted chops count), same clock as Strum.ctxTime.
+      offMic = mic.onOnset((o) => add(mic.ctx === ctx ? o.time : shared.ctxAt(micMap.perfAt(o.time))));
     }
     tapRef.current = needMic ? null : (perfMs) => add(shared.ctxAt(perfMs));
     const onKey = (e: KeyboardEvent) => {
@@ -226,6 +237,7 @@ export function CalibrationStep({
 
       {micBlocked && micError && <MicErrorHelp code={micError} />}
       {micBlocked && !micError && <p className="gz-muted gz-pulse">Starting the mic…</p>}
+      {phase !== 'result' && <MicStatusNote status={micStatus} />}
       {problem && <p className="gz-warn">{problem}</p>}
 
       {phase === 'result' && result && (
@@ -269,7 +281,7 @@ export function CalibrationStep({
         <StepActions
           onBack={onBack}
           actions={[
-            { label: 'Start', onSelect: begin, disabled: micBlocked },
+            { label: 'Start', onSelect: begin, disabled: micBlocked || micStatus === 'learning' },
             ...(micBlocked && micError ? [{ label: 'Retry mic', variant: 'ghost' as const, onSelect: startMic }] : []),
             { label: 'Skip', variant: 'ghost', onSelect: onSkip },
           ]}
@@ -279,6 +291,7 @@ export function CalibrationStep({
       {phase === 'result' && result && (
         <StepActions
           onBack={onBack}
+          enabled={armed}
           actions={
             result.est.ok
               ? [

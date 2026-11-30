@@ -7,7 +7,8 @@ import { colorFor, diagramFor } from '../play/gameBridge';
 import type { MicStrum } from '../play/input';
 import { LevelMeter } from '../play/LevelMeter';
 import type { MicErrorCode, MicHandle } from '../play/micBridge';
-import { MicErrorHelp, StepActions, StepTitle } from './StepParts';
+import { useMicStatus } from '../play/useMic';
+import { MicErrorHelp, MicStatusNote, StepActions, StepTitle } from './StepParts';
 
 export const CHECK_CHORDS: readonly ChordLabel[] = ['G', 'C', 'D', 'Em'];
 /** Wrong strums before "skip this chord" + tips appear. */
@@ -41,6 +42,7 @@ export function ChordCheckStep({
   const [passed, setPassed] = useState(false);
   const outcomes = useRef<Outcome[]>([]);
   const target = CHECK_CHORDS[index];
+  const status = useMicStatus(mic);
   const live = useRef({ target, passed });
   live.current = { target, passed };
 
@@ -106,10 +108,11 @@ export function ChordCheckStep({
         <div className="gz-chordcheck__heard" aria-live="polite">
           <span className="gz-tut__kicker">The mic hears</span>
           <span key={heard?.id} className={`gz-chordcheck__name ${passed ? 'is-ok' : heardChord ? 'is-wrong' : ''}`}>
-            {heardChord ?? (s ? '?' : '—')}
+            {heardChord ?? (s ? '?' : '…')}
           </span>
           <span className="gz-small gz-muted">{passed ? 'Nice — that’s it!' : s ? `Not quite (${fails} ${fails === 1 ? 'try' : 'tries'})` : 'Strum all six strings once and let it ring'}</span>
           <LevelMeter mic={mic} sensitivity={settings.micSensitivity} />
+          <MicStatusNote status={status} />
         </div>
       </div>
       <ol className="gz-chordcheck__list" aria-label="Chords">

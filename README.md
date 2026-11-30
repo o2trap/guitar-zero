@@ -12,7 +12,7 @@ A free, open-source guitar-learning rhythm game that runs entirely in your brows
 |---|---|---|
 | 1 | File upload → chord chart → 3D highway, plus title, menu and results screens | **In progress** |
 | 2 | YouTube embed + tab-capture "quick scan" at 2x speed | **In progress** |
-| 3 | Microphone scoring + calibration tutorial | Planned |
+| 3 | Microphone scoring + calibration tutorial | **In progress** |
 | 4 | Full scan with stem separation (Demucs `htdemucs_6s` via ONNX Runtime Web) + synced muted video | Planned |
 | 5 | Progression, achievements, Zero Mode, themes | Planned |
 
@@ -30,6 +30,12 @@ Details and checklists: [docs/ROADMAP.md](docs/ROADMAP.md).
 
 (The YouTube screenshots use a dev-only mock player, not real YouTube; see [Developing the YouTube screens](#developing-the-youtube-screens).)
 
+| Tutorial: headphones | Latency calibration | Chord check | Practice song | Settings → Input |
+|---|---|---|---|---|
+| ![Tutorial welcome and headphones check](docs/screenshots/tutorial-headphones.png) | ![Metronome calibration](docs/screenshots/tutorial-calibration.png) | ![Chord check: strum G](docs/screenshots/tutorial-chord-check.png) | ![Practice song on the highway](docs/screenshots/tutorial-practice.png) | ![Input settings with mic level meter](docs/screenshots/settings-input.png) |
+
+(Taken in headless Chromium with its fake microphone, which has no guitar: meters sit at zero and nothing is detected. They show the screens, not detection quality.)
+
 ## Levels and scoring
 
 Every analysed song gets three levels, built once and stored with the song:
@@ -42,7 +48,7 @@ Every analysed song gets three levels, built once and stored with the song:
 
 Scoring has two tracks:
 - **Strumming:** each strum is Perfect (100) / Good (50) / Miss on timing.
-- **Chord changes:** a change is clean when it's on time *and* the right chord (+150 / +75 bonus). Until mic scoring (stage 3) chords are not checked, only timing.
+- **Chord changes:** a change is clean when it's on time *and* the right chord (+150 / +75 bonus). In **mic mode** the chord is checked by listening to your guitar; a wrong chord caps that strum at Good and misses the change. In **tap mode** chords are not checked, only timing (the results screen says so).
 - Overall accuracy = 60% strumming + 40% changes → grade S/A/B/C and 1–5 stars. Combo multiplier x2/x4/x8 at 10/25/50.
 
 ## YouTube quick scan (stage 2)
@@ -72,6 +78,31 @@ Add a song from YouTube without downloading anything: Guitar Zero plays the vide
 
 Headless browsers can't run the real share prompt or reach YouTube. In `npm run dev`, add `?mock-youtube` to the URL to swap in a fake player, capture and scan (`src/screens/youtube/devMock.ts`). Options: `?mock-youtube=unsupported|denied|no-audio|wrong-surface|stop-share|no-suppress|embed-blocked`, `&mock-error=12` (player error 12 s into play mode), `&mock-fast=8` (faster scan), `&mock-hold=0.4` (freeze progress at 40%), `&mock-ad=20` (fake ad at 0:20 in play mode). The mock only loads behind `import.meta.env.DEV`, so production builds don't include it.
 
+## Mic mode and the tutorial (stage 3)
+
+Play your real guitar: the game listens through the microphone, finds each strum and checks the chord.
+
+1. **Main menu → Tutorial** (highlighted with *Start here* until you finish it). Steps, with progress dots and *Skip tutorial* at any time:
+   1. **Headphones.** Put them on: the game hears your guitar, not the song. Through speakers the mic hears the backing track too and can't tell it from your playing, so strums and chords get scored wrong. Choose *No mic — use tap mode* to play with keys / touch / gamepad instead (the mic and chord steps are skipped).
+   2. **Microphone.** Allow the mic when the browser asks, then strum: the live meter should jump past the pink line (the sensitivity gate). The first second says *Stay quiet* while the mic measures the room noise.
+   3. **Latency calibration.** 4 clicks to listen, then 16 clicks at 90 BPM with a pulsing ring. Mute the strings and strum on every click (tap players: Space, the pad or gamepad A). The game measures how late your strums arrive and saves it as the latency offset; you see the delay, the spread (jitter) and how many clicks it caught. If it can't lock on, try again.
+   4. **Chord check.** G, C, D and Em diagrams, one at a time. Strum the chord; the game shows what it hears. After 3 misses you get tips (tune up, get closer to the mic, press just behind the frets) and can skip that chord.
+   5. **Practice song.** *Neon Starter* (G–C–D–Em, 90 BPM, ~46 s) on Beginner through the normal game, scored, then results and the *Tutorial complete* achievement. The backing track (drums, bass, pad and a guide guitar) is generated in your browser; no recorded audio ships with the app.
+   6. **Done.** *You're calibrated* → Song select.
+2. **Settings → Input:** *Input* (Tap / keys or Microphone), *Microphone* (device picker, listed once the mic is allowed), *Mic sensitivity* with a live level meter (strums quieter than the pink line are ignored), and *Re-run calibration*. Switching input mode marks calibration as not done: the delay of a mic and of a key press differ a lot, and there is one latency offset, so re-run it for the input you use.
+3. **Playing in mic mode:** the game asks once per session (every reload) whether you're wearing headphones. A **MIC** chip in the top bar shows the input level and the last chord heard (✓ right / ✗ wrong). The on-screen STRUM button, Space and gamepad A still work as a fallback, but count as taps (timing only, chord not checked).
+
+**How strums are timed.** The mic shares the game's AudioContext, so for audio-file songs a strum's time maps exactly onto the song clock; for YouTube songs it goes through `performance.now()` to the video clock. The calibrated offset is then applied. Strums are reported about 0.2 s after you play (the chord needs that long to be heard), but they are judged at the moment you actually strummed. YouTube timing can sit a few tens of ms off; nudge **Settings → Latency offset** if a video feels consistently early or late.
+
+**Troubleshooting**
+- *Meter doesn't move:* pick another device in Settings → Input, raise Mic sensitivity, check the OS input level / that the right input is selected, and move the mic closer.
+- *Mic blocked:* Chrome / Edge: icon left of the address bar → Site settings → Microphone → Allow. Firefox: mic icon in the address bar → remove *Blocked*. Safari (Mac): Safari → Settings for this website → Microphone. iPad / iPhone: Settings app → Safari → Microphone, then reload.
+- *"Needs a secure page":* the mic only works on `https://` (or `localhost`).
+- *Wrong chords:* tune up (an out-of-tune string can turn G into another chord), let all strings ring, strum firmly. The chord vocabulary is major and minor triads.
+- *Timing feels off:* re-run calibration with the headphones you play with. Bluetooth headphones add 150 ms or more; wired is much better.
+
+**Browser notes.** Works in current Chrome, Edge, Firefox and Safari, including **iPad Safari over HTTPS**. Echo cancellation, noise suppression and auto-gain are turned **off** so the mic hears your guitar as it is (that's another reason headphones are required). Audio is analysed on your device and thrown away; nothing is recorded or uploaded.
+
 ## Getting started
 
 Requires Node.js 22 and npm.
@@ -96,6 +127,8 @@ React screens (title, menu, analysis, play, results)
    │     RhythmExtractor2013      → BPM + beat grid
    │
    ├─ Three.js highway (WebGL)    → chords scroll towards the strike line
+   ├─ Input sources               → TapInput (keys / touch / gamepad) or
+   │                                MicInputSource (src/mic: AudioWorklet → onset + chroma → chord check)
    ├─ Transport (song clock)      → Web Audio clock for files,
    │                                YouTube player + VideoClock for videos
    ├─ YouTube IFrame embed + tab capture (getDisplayMedia, this tab only)
@@ -115,7 +148,7 @@ React screens (title, menu, analysis, play, results)
 | File upload + play (stage 1) | Yes | Yes | Yes | Yes | |
 | YouTube tab capture (stage 2) | Yes (also Opera) | No | No | No | Needs `preferCurrentTab` and `suppressLocalAudioPlayback`, which only Chromium supports |
 | WebGPU stem separation (stage 4) | 113+ | 141+ on Windows | Safari 26 | iPadOS 26 | Falls back to WASM where WebGPU is missing |
-| Mic scoring (stage 3) | Yes | Yes | Yes | Yes | **Use headphones**, or the mic hears the backing track |
+| Mic scoring (stage 3) | Yes | Yes | Yes | Yes (HTTPS) | **Use headphones**, or the mic hears the backing track. Needs `getUserMedia` + AudioWorklet; echo cancellation off |
 
 ## YouTube notice
 

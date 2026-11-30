@@ -32,9 +32,14 @@ Each stage ships as a working, deployable app. Stage 1 is done; stage 2 is in pr
 
 ## Stage 3: Mic scoring + calibration
 
-- [ ] Microphone input (headphones required) with chord/onset detection
-- [ ] Latency calibration tutorial
-- [ ] Score real playing against the chart
+- [x] Microphone input (headphones required) with chord/onset detection
+- [x] Latency calibration tutorial
+- [x] Score real playing against the chart
+- [x] Input abstraction: `TapInput` / `MicInputSource` feeding the play engine (`chordOk` reaches scoring)
+- [x] Settings → Input: mode, device, sensitivity with live meter, re-run calibration
+- [x] Headphones gate before mic play (once per session)
+- [x] Tutorial: headphones → mic → calibration → chord check → generated practice song → done, with "Start here" on first launch
+- [ ] Verified with a real guitar and mic in Chrome, Firefox, Safari and iPad Safari (headless tests use Chromium's fake mic, which can't test detection)
 
 ## Stage 4: Full scan with stems + synced video
 
