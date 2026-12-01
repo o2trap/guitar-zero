@@ -1404,8 +1404,8 @@ void main() {
     line = max(gridLine(p.y), 0.45 * gridLine(p.x * 0.25));
   } else if (uMode < 2.5) {
     vec2 f = fract(p) - 0.5;
-    float w = length(fwidth(p));
-    line = 1.0 - smoothstep(0.07, 0.07 + w, length(f));
+    float w = length(fwidth(p)) * 0.7;
+    line = (1.0 - smoothstep(0.045, 0.045 + w, length(f))) * (1.0 - smoothstep(0.3, 0.9, w));
   } else {
     float y = p.y + 0.3 * sin(p.x * 0.8 + p.y * 0.35);
     line = max(gridLine(y), 0.25 * gridLine(p.x * 0.5));
@@ -1442,14 +1442,15 @@ void main() {
     col += uColor2 * ring * (1.0 - below * 0.6);
   } else if (uMode < 1.5) {
     // Striped setting sun.
-    vec2 c = q - vec2(0.0, 2.0);
+    vec2 c = q - vec2(0.0, 1.5);
     float r = length(c);
-    float disc = 1.0 - smoothstep(15.0, 15.8, r);
-    float yy = clamp((c.y + 15.0) / 30.0, 0.0, 1.0);
-    float cut = 1.0 - (1.0 - step(0.6, yy)) * step(fract(yy * 11.0), 0.42 * (1.0 - yy / 0.6));
+    float disc = 1.0 - smoothstep(11.0, 11.6, r);
+    float yy = clamp((c.y + 11.0) / 22.0, 0.0, 1.0);
+    float cut = 1.0 - (1.0 - step(0.62, yy)) * step(fract(yy * 10.0), 0.5 * (1.0 - yy / 0.62) + 0.12);
     vec3 sun = mix(uColor, uColor2, yy);
-    col += sun * disc * cut * (0.5 + 0.2 * uPulse) * (1.0 - below);
-    col += uColor * exp(-max(r - 15.0, 0.0) * 0.18) * 0.12;
+    // Kept dim: additive on top of the glow, and Zero Mode brightens everything below.
+    col += sun * disc * cut * (0.3 + 0.1 * uPulse) * (1.0 - below) / (1.0 + 0.6 * uOverdrive);
+    col += uColor * exp(-max(r - 11.0, 0.0) * 0.2) * 0.1;
   } else if (uMode < 2.5) {
     // Aurora curtains.
     float x = q.x * 0.03;
@@ -1457,7 +1458,7 @@ void main() {
     float h = q.y - (13.0 + wave * 7.0);
     float folds = 0.55 + 0.45 * sin(q.x * 0.3 + wave * 4.0 + uTime * 0.3);
     float curtain = exp(-max(h, 0.0) * 0.08) * smoothstep(-6.0, 0.0, h) * (1.0 - below) * folds;
-    col += mix(uColor2, uColor, clamp(q.y / 30.0, 0.0, 1.0)) * curtain * (0.3 + 0.1 * uPulse);
+    col += mix(uColor2, uColor, clamp(q.y / 30.0, 0.0, 1.0)) * curtain * (0.2 + 0.08 * uPulse);
   } else {
     // Vector: one sharp horizon line.
     col = uColor * band * 0.5 + uColor2 * exp(-abs(q.y) * 2.5) * (0.55 + 0.3 * uPulse);
