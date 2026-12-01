@@ -62,7 +62,7 @@ is no `SharedArrayBuffer` and ONNX Runtime's WASM backend runs **single-threaded
 | Device / browser | Backend | Notes |
 |---|---|---|
 | Desktop Chrome / Edge 113+, Firefox 141+ (Windows), Safari 26 (macOS) with a real GPU | WebGPU | Estimated ~30 s per minute of song on an integrated GPU (`SECONDS_PER_SEGMENT.webgpu = 3`, not yet measured on real hardware) |
-| Desktop without usable WebGPU (no adapter, software/fallback adapter), ≥ 4 cores and (if reported) ≥ 8 GB | WASM, 1 thread | ~140–220 s per minute of song measured (14–21 s per segment on a GitHub runner); UI should warn |
+| Desktop without usable WebGPU (no adapter, software/fallback adapter), ≥ 4 cores and (if reported) ≥ 8 GB | WASM, 1 thread | ~140–220 s per minute of song measured (14–21 s per segment on a GitHub runner, Node and Chrome alike); UI should warn |
 | `deviceMemory` < 4 GB, < 2 cores; or no WebGPU and < 4 cores / < 8 GB | refused | "use Quick scan" |
 | iPhone / iPad (any browser, incl. iPadOS posing as a Mac) | refused | WebKit kills tabs that use the ~1.5–2.5 GB the model needs |
 
@@ -113,7 +113,7 @@ Browser path (headless Chrome on the same runner, real model, no COOP/COEP): WAS
 of audio (2 segments) in 29 s including model loading, abort works, the ORT `.wasm` is fetched
 from the app origin. The WebGPU backend (on SwiftShader, Chrome's CPU implementation of WebGPU,
 as the runner has no GPU) loads and runs the whole graph — about 10 minutes per segment there, so
-it is informative only and compared against the WASM result on one segment.
+it is informative only; on one segment its result matches WASM to 65.9 dB SNR.
 
 The model does not recognise the very synthetic plucked-string "acoustic" as a guitar (it goes to
 "other"); real acoustic guitars are separated, with lower quality than electric ones.
