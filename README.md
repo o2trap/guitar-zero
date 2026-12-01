@@ -237,6 +237,20 @@ The parser understands chord-over-lyrics sheets (lyrics, tabs and site clutter a
 
 On realistic synthetic band recordings with the true chord sequence pasted as the sheet, the aligned chords are right ~98% of the time on clean mixes and ~95% on dense, detuned mixes (vs ~86% / ~71% for the automatic chords on the same audio); a sheet listing each section once is lined up as well as a fully written one (`npx vitest run src/sheet/hmmAlign` prints the numbers).
 
+## Stem separation (stage 4)
+
+The full scan removes the guitar from a song so you play the guitar part over the rest of the band.
+It runs Meta's Demucs `htdemucs_6s` model (6 stems) with ONNX Runtime Web in a Web Worker, on
+WebGPU where available, else single-threaded WebAssembly. Weak devices and iPhone/iPad are refused
+with a reason ("use Quick scan"). The guitar-less backing is stored on your device as Ogg Opus
+(or WAV). Details, speeds and the CI checks: [docs/STEMS.md](docs/STEMS.md).
+
+**The model is not part of Guitar Zero.** On first use, the app shows the size (~285 MB), source and
+licence status, and only then does your browser download the weights from
+[Hugging Face](https://huggingface.co/kramp/htdemucs-6s-webgpu-onnx) (pinned revision, SHA-256
+verified) and keep them on your device. The Demucs code is MIT, but **the trained weights' licence
+is unverified** (no explicit grant from Meta); the maintainer has accepted that risk.
+
 ## Getting started
 
 Requires Node.js 22 and npm.
@@ -277,7 +291,7 @@ React screens (title, menu, analysis, play, results)
 - **All times are song time**: seconds from the start of the original recording, never wall-clock time. File songs take it from the `AudioContext` clock and playback rate; YouTube songs from the player's `getCurrentTime()`, smoothed by `VideoClock`. The play engine reads it through a small `Transport` interface (`src/screens/play/transport.ts`). See `src/types.ts`.
 - Analysis runs off the main thread so the UI stays responsive.
 - Sound effects are synthesised with Web Audio. No audio samples ship with the app.
-- No cross-origin isolation: we do not send COOP/COEP headers, because they would break the YouTube iframe embed. So multithreaded ONNX Runtime WASM (which needs `crossOriginIsolated`) is not used; stage 4 uses WebGPU or single-threaded WASM.
+- No cross-origin isolation: we do not send COOP/COEP headers, because they would break the YouTube iframe embed. So multithreaded ONNX Runtime WASM (which needs `crossOriginIsolated`) is not used; stem separation uses WebGPU or single-threaded WASM, with the ORT `.wasm` bundled and served from the app's own origin.
 
 ## Browser support
 
@@ -285,7 +299,7 @@ React screens (title, menu, analysis, play, results)
 |---|---|---|---|---|---|
 | File upload + play (stage 1) | Yes | Yes | Yes | Yes | |
 | YouTube tab capture (stage 2) | Yes (also Opera) | No | No | No | Needs `preferCurrentTab` and `suppressLocalAudioPlayback`, which only Chromium supports |
-| WebGPU stem separation (stage 4) | 113+ | 141+ on Windows | Safari 26 | iPadOS 26 | Falls back to WASM where WebGPU is missing |
+| Stem separation (stage 4) | WebGPU 113+ | WebGPU 141+ on Windows, else WASM | WebGPU in Safari 26, else WASM | No (memory limits) | WASM fallback (slow) needs ≥ 4 cores / 8 GB; weak devices are refused |
 | Mic scoring (stage 3) | Yes | Yes | Yes | Yes (HTTPS) | **Use headphones**, or the mic hears the backing track. Needs `getUserMedia` + AudioWorklet; echo cancellation off |
 
 ## YouTube notice
@@ -313,7 +327,7 @@ Nothing leaves your device. No accounts, no analytics, no server-side processing
 - **Chord vocabulary** is major and minor triads only (a limitation of Essentia's `ChordsDetection`). Sevenths, sus and extended chords are reduced to the nearest triad. The chord editor and sheet paste already use 7 / maj7 / m7 labels; their diagrams show the matching triad until the 7th-chord shapes land.
 - **Pasted chord sheets aren't aligned to the audio yet**: they're spread over the song's beat grid and need timing fixes in the editor.
 - **No audio preview for YouTube songs in the chord editor** (the playhead runs silently).
-- **Demucs weights licence is unverified.** The Demucs code is MIT, but we found no explicit licence grant for the `htdemucs_6s` pretrained weights. Decision (maintainer, 2026-11-30): ship stem separation anyway, loading the ONNX weights at runtime from Hugging Face (never bundled, not in this repository), and **the maintainer accepted that risk**. The app shows the size, source and licence status before the first download.
+- **Demucs weights licence is unverified.** The Demucs code is MIT, but we found no explicit licence grant for the `htdemucs_6s` pretrained weights. They are not in this repository or the build: the user's browser downloads them from Hugging Face after a notice, and the maintainer has accepted the risk. See [docs/STEMS.md](docs/STEMS.md).
 - **YouTube full scans are mono.** Tab capture is mixed down to mono, so the separator gets the same signal on both channels and the backing is mono. Ads and missed bits are silent in the backing.
 - **Pitch-preserving practice speed depends on the browser** (`preservesPitch`); where it's missing, slower speeds lower the pitch a little and the practice bar says so. The tutorial's generated song keeps the old Web Audio path (pitch drops when slowed).
 - **No copyrighted audio** is included in the repository. Test fixtures are synthesised at test time.

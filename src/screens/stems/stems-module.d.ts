@@ -66,6 +66,8 @@ export interface StemsModule {
   deleteModel(): Promise<void>;
   separateStems(input: StemInput, onProgress?: (p: SeparateProgress) => void, signal?: AbortSignal): Promise<Stems>;
   makeBacking(stems: Stems): BackingPcm;
+  /** Optional (core has it): separation that only keeps backing + guitar — a third of the memory. */
+  separateBacking?(input: StemInput, onProgress?: (p: SeparateProgress) => void, signal?: AbortSignal): Promise<{ backing: BackingPcm; guitar: StereoPcm }>;
   encodeBacking(b: BackingPcm): Promise<Blob>;
   backingKey(songId: string): string;
 }

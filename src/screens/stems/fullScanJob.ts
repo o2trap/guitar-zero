@@ -139,12 +139,16 @@ async function separateToBacking(
   const seconds = input.left.length / input.sampleRate;
   emit({ phase: 'separating', overall: at(span.sep, 0), done: 0, chunks: 0, etaSec: separationEta(seconds, support) });
   // The six stems stay inside this closure, so they can be freed before encoding.
+  const onSep = (p: { done: number; total: number; etaSec: number }) =>
+    emit({ phase: 'separating', overall: at(span.sep, p.total > 0 ? p.done / p.total : 0), done: p.done, chunks: p.total, etaSec: p.etaSec });
   const backing = await (async () => {
-    const stems = await api.separateStems(
-      input,
-      (p) => emit({ phase: 'separating', overall: at(span.sep, p.total > 0 ? p.done / p.total : 0), done: p.done, chunks: p.total, etaSec: p.etaSec }),
-      signal,
-    );
+    // Prefer the core's backing-only separation (a third of the memory); fall back to all six stems.
+    if (api.separateBacking) {
+      const r = await api.separateBacking(input, onSep, signal);
+      throwIfAborted(signal);
+      return r.backing;
+    }
+    const stems = await api.separateStems(input, onSep, signal);
     throwIfAborted(signal);
     return api.makeBacking(stems);
   })();

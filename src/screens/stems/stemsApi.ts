@@ -41,6 +41,9 @@ export class StemsUnavailableError extends Error {
 type Loader = () => Promise<unknown>;
 
 const INDEX = import.meta.glob('../../stems/index.ts');
+// The core is merged: type-check the real module against the UI's expected shape.
+type AssertTrue<T extends true> = T;
+export type StemsIndexMatchesContract = AssertTrue<typeof import('../../stems/index') extends StemsModule ? true : false>;
 const PARTS = import.meta.glob(['../../stems/support.ts', '../../stems/model.ts', '../../stems/separate.ts', '../../stems/backing.ts']);
 
 const REQUIRED: (keyof StemsModule)[] = ['getStemSupport', 'modelInfo', 'ensureModel', 'deleteModel', 'separateStems', 'makeBacking', 'encodeBacking', 'backingKey'];
