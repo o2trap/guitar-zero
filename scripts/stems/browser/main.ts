@@ -71,6 +71,26 @@ const api = {
     };
   },
 
+  /** Same input through WASM and through `backend`: how close are the backings (SNR, dB)? */
+  async compare(modelUrl: string, backend: StemBackend, seconds: number) {
+    const model = await loadModel(modelUrl);
+    const n = Math.round(seconds * 44100);
+    const input = { left: signal(n, 44100, 7), right: signal(n, 44100, 8), sampleRate: 44100 };
+    const t0 = performance.now();
+    const ref = await separateBacking(input, undefined, undefined, { backend: 'wasm', model });
+    const t1 = performance.now();
+    const statuses: unknown[] = [];
+    const got = await separateBacking(input, undefined, undefined, { backend, model, onStatus: (s) => statuses.push(s) });
+    const t2 = performance.now();
+    let e = 0;
+    let d = 0;
+    for (let i = 0; i < n; i++) {
+      e += ref.backing.left[i] ** 2 + ref.guitar.left[i] ** 2;
+      d += (ref.backing.left[i] - got.backing.left[i]) ** 2 + (ref.guitar.left[i] - got.guitar.left[i]) ** 2;
+    }
+    return { wasmMs: t1 - t0, backendMs: t2 - t1, statuses, snrDb: 10 * Math.log10(e / Math.max(d, 1e-30)) };
+  },
+
   async abortTest(modelUrl: string, backend: StemBackend) {
     const model = await loadModel(modelUrl);
     const n = 44100 * 30;

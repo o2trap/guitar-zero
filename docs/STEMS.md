@@ -109,6 +109,12 @@ Smoke results (CI, GitHub `ubuntu-latest`, 20 s):
 | Electric guitar alone | −68.5 dB | 1.000 | 33.9 dB |
 | Clean Karplus-Strong "acoustic" strums over the band (informative) | −1.7 dB | 0.16 | 0.1 dB |
 
+Browser path (headless Chrome on the same runner, real model, no COOP/COEP): WASM separated 10 s
+of audio (2 segments) in 29 s including model loading, abort works, the ORT `.wasm` is fetched
+from the app origin. The WebGPU backend (on SwiftShader, Chrome's CPU implementation of WebGPU,
+as the runner has no GPU) loads and runs the whole graph — about 10 minutes per segment there, so
+it is informative only and compared against the WASM result on one segment.
+
 The model does not recognise the very synthetic plucked-string "acoustic" as a guitar (it goes to
 "other"); real acoustic guitars are separated, with lower quality than electric ones.
 

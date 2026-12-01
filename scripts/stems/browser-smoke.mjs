@@ -7,7 +7,9 @@
  * and onnxruntime-web, plus an abort test and encodeBacking() (WebCodecs Opus/Ogg, decoded back).
  *
  * Usage: node scripts/stems/browser-smoke.mjs <model.onnx> [--backend wasm|webgpu] [--seconds 10]
- *          [--chrome /usr/bin/google-chrome] [--timeout 900]
+ *          [--chrome /usr/bin/google-chrome] [--timeout 900] [--compare]
+ * --compare: only run the same audio through WASM and through --backend and report how close the
+ *   results are (for WebGPU on SwiftShader, where every segment takes minutes).
  * Needs puppeteer-core (CI: `npm i --no-save puppeteer-core`) and a Chrome binary.
  * WebGPU in headless Chrome without a GPU uses SwiftShader (slow; informative only).
  */
@@ -31,6 +33,8 @@ const backend = option('--backend', 'wasm');
 const seconds = Number(option('--seconds', '10'));
 const chrome = option('--chrome', process.env.CHROME_PATH || '/usr/bin/google-chrome');
 const timeoutSec = Number(option('--timeout', '900'));
+const compareOnly = argv.includes('--compare');
+if (compareOnly) argv.splice(argv.indexOf('--compare'), 1);
 const modelPath = argv[0];
 if (!modelPath || !existsSync(modelPath)) {
   console.error('usage: node scripts/stems/browser-smoke.mjs <model.onnx> [--backend wasm|webgpu] [--seconds 10]');
@@ -95,7 +99,14 @@ try {
   console.log(`getStemSupport(): ${JSON.stringify(support)}`);
 
   const modelUrl = `${origin}/model.onnx`;
-  for (const sr of [44100, 48000]) {
+  if (compareOnly) {
+    const c = await page.evaluate((u, b, s) => window.stems.compare(u, b, s), modelUrl, backend, seconds);
+    console.log(`compare wasm vs ${backend}: ${JSON.stringify(c)}`);
+    const used = c.statuses.find((s) => s.stage === 'separating')?.backend;
+    if (used !== backend) fail(`ran on ${used}, requested ${backend}`);
+    if (!(c.snrDb > 30)) fail(`${backend} and wasm results differ (SNR ${c.snrDb.toFixed(1)} dB)`);
+  }
+  for (const sr of compareOnly ? [] : [44100, 48000]) {
     const r = await page.evaluate((u, b, s, rate) => window.stems.separate(u, b, s, rate), modelUrl, backend, sr === 44100 ? seconds : 4, sr);
     console.log(`separateBacking(${backend}, ${sr} Hz): ${JSON.stringify(r)}`);
     const want = sr === 44100 ? r.inputLength : Math.round((r.inputLength * 44100) / sr);
@@ -107,16 +118,18 @@ try {
     if (!(r.rmsBacking > 0)) fail('silent backing');
     if (r.lastProgress?.done !== r.lastProgress?.total) fail('progress did not reach the end');
   }
-  const ab = await page.evaluate((u, b) => window.stems.abortTest(u, b), modelUrl, backend);
-  console.log(`abort: ${JSON.stringify(ab)}`);
-  if (!ab.aborted) fail('abort did not reject with AbortError');
-  const enc = await page.evaluate(() => window.stems.encode());
-  console.log(`encodeBacking: ${JSON.stringify(enc)}`);
-  if (Math.abs(enc.decodedSeconds - 3) > 0.01) fail(`encoded backing decodes to ${enc.decodedSeconds} s, expected 3 s`);
-  if (Math.abs(enc.lagSamples48k) > 2) fail(`encoded backing is offset by ${enc.lagSamples48k} samples`);
-  const wasmFiles = requests.filter((p) => p.endsWith('.wasm'));
-  console.log(`wasm fetched from the app origin: ${wasmFiles.join(', ') || '(none)'}`);
-  if (wasmFiles.length === 0) fail('onnxruntime-web .wasm was not loaded from the app origin');
+  if (!compareOnly) {
+    const ab = await page.evaluate((u, b) => window.stems.abortTest(u, b), modelUrl, backend);
+    console.log(`abort: ${JSON.stringify(ab)}`);
+    if (!ab.aborted) fail('abort did not reject with AbortError');
+    const enc = await page.evaluate(() => window.stems.encode());
+    console.log(`encodeBacking: ${JSON.stringify(enc)}`);
+    if (Math.abs(enc.decodedSeconds - 3) > 0.01) fail(`encoded backing decodes to ${enc.decodedSeconds} s, expected 3 s`);
+    if (Math.abs(enc.lagSamples48k) > 2) fail(`encoded backing is offset by ${enc.lagSamples48k} samples`);
+    const wasmFiles = requests.filter((p) => p.endsWith('.wasm'));
+    console.log(`wasm fetched from the app origin: ${wasmFiles.join(', ') || '(none)'}`);
+    if (wasmFiles.length === 0) fail('onnxruntime-web .wasm was not loaded from the app origin');
+  }
 } catch (e) {
   fail(e?.stack || String(e));
 } finally {

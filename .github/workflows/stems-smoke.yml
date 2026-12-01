@@ -42,6 +42,9 @@ jobs:
       - name: Unit tests (stems)
         run: npx vitest run src/stems
 
+      - name: Bundling check (Worker chunk + ORT .wasm served from the app origin)
+        run: node scripts/stems/build-check.mjs "$RUNNER_TEMP/stems-build"
+
       - name: Install ffmpeg (if missing)
         run: |
           if ! command -v ffmpeg >/dev/null; then
@@ -96,12 +99,13 @@ jobs:
           node scripts/stems/browser-smoke.mjs "${{ steps.plan.outputs.file }}" --backend wasm --seconds 10
 
       # WebGPU EP on SwiftShader (no GPU on the runner): checks that the graph loads and runs on the
-      # WebGPU backend at all. Very slow, so informative only.
+      # WebGPU backend and matches the WASM result. ~10 min per segment on SwiftShader, so one
+      # segment, informative only.
       - name: Browser smoke (Chrome, WebGPU on SwiftShader, informative)
         if: always() && steps.plan.outputs.file != ''
         continue-on-error: true
         timeout-minutes: 25
-        run: node scripts/stems/browser-smoke.mjs "${{ steps.plan.outputs.file }}" --backend webgpu --seconds 7 --timeout 1400
+        run: node scripts/stems/browser-smoke.mjs "${{ steps.plan.outputs.file }}" --backend webgpu --seconds 7 --compare --timeout 1400
 
       - name: Upload audio + report
         if: always()
