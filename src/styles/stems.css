@@ -1,0 +1,86 @@
+/* Stage 4: full scan (stem separation), backing-track toggles. */
+
+.gz-stems-facts {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 6px 14px;
+  margin: 14px 0 4px;
+  font-size: 0.9rem;
+  text-align: left;
+}
+
+.gz-stems-facts dt {
+  font-family: var(--font-display);
+  font-size: 0.62rem;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--muted);
+  padding-top: 3px;
+}
+
+.gz-stems-facts dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.gz-stems-facts__url {
+  color: var(--cyan);
+  font-size: 0.8rem;
+}
+
+.gz-stems-progress {
+  display: grid;
+  gap: 12px;
+  margin: 10px 0 14px;
+}
+
+.gz-progress.gz-stems-bar {
+  height: 14px;
+}
+
+.gz-scan__chip.is-done {
+  opacity: 0.85;
+  color: var(--cyan);
+  border-color: rgba(34, 230, 255, 0.5);
+}
+
+.gz-card__badge--stems {
+  background: rgba(34, 230, 255, 0.12);
+  border-color: var(--cyan);
+  color: var(--cyan);
+}
+
+.gz-card__tool--stems {
+  border-color: rgba(34, 230, 255, 0.45);
+}
+
+.gz-fullscan-toggle {
+  border-style: dashed;
+}
+
+.gz-fullscan-toggle.is-on {
+  border-style: solid;
+}
+
+.gz-play__track {
+  font-size: 0.68rem;
+}
+
+.gz-play__track.is-on {
+  color: var(--cyan);
+  border-color: var(--cyan);
+}
+
+.gz-practice__track {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.gz-practice__track > span {
+  font-size: 0.85rem;
+  margin-right: 4px;
+}

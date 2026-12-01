@@ -10,6 +10,7 @@ import { RelinkPrompt } from './screens/play/RelinkPrompt';
 import { ResultsScreen } from './screens/ResultsScreen';
 import { SettingsScreen } from './screens/SettingsScreen';
 import { SongSelect } from './screens/SongSelect';
+import { FullScanScreen } from './screens/stems/FullScanScreen';
 import { TitleScreen } from './screens/TitleScreen';
 import { demoSongRecord } from './screens/tutorial/demoSong';
 import type { StepId } from './screens/tutorial/steps';
@@ -33,7 +34,9 @@ export type Screen =
   | { id: 'songSelect'; focusSongId?: string; notice?: string; toast?: string }
   | { id: 'analyze'; file: File }
   /** `rescan`: scan this stored YouTube song's video again (skips the link step; result merged, edits kept). */
-  | { id: 'youtube'; rescan?: { videoId: string } }
+  | { id: 'youtube'; rescan?: { videoId: string }; mode?: 'quick' | 'full' }
+  /** Stage 4: "Remove guitar" for a file song (stem separation → backing track). */
+  | { id: 'fullscan'; song: SongRecord }
   /**
    * One-time "Upgrading chords…" for an outdated song. `difficulty` set = the player pressed Play
    * (skip = play the old chords); otherwise it came from a re-picked file (`audio`) and returns to the songs.
@@ -65,7 +68,7 @@ const MENU_BPM = 100;
  * timing clean), adding a song (the analyser is busy), the tutorial (latency calibration) and the
  * editors (they hold a copy of the song record that a background save would race with).
  */
-const QUEUE_PAUSED_ON: ReadonlySet<Screen['id']> = new Set(['play', 'analyze', 'youtube', 'tutorial', 'editor', 'sheet']);
+const QUEUE_PAUSED_ON: ReadonlySet<Screen['id']> = new Set(['play', 'analyze', 'youtube', 'tutorial', 'editor', 'sheet', 'fullscan']);
 
 export function App() {
   const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS);
@@ -233,6 +236,11 @@ export function App() {
             const videoId = videoIdOfSong(song);
             if (videoId) go({ id: 'youtube', rescan: { videoId } });
           }}
+          onFullScan={(song) => {
+            const videoId = videoIdOfSong(song);
+            if (videoId) go({ id: 'youtube', rescan: { videoId }, mode: 'full' });
+            else go({ id: 'fullscan', song });
+          }}
           toast={screen.toast}
           onBack={toMenu}
         />
@@ -296,13 +304,30 @@ export function App() {
       break;
     }
     case 'analyze':
-      content = <AnalyzeScreen file={screen.file} onDone={(r) => toSongs(r.songId, r.notice)} onCancel={() => toSongs()} />;
+      content = (
+        <AnalyzeScreen
+          file={screen.file}
+          onDone={(r) => toSongs(r.songId, r.notice)}
+          onCancel={() => toSongs()}
+          onFullScan={(r) =>
+            void getSong(r.songId)
+              .catch(() => undefined)
+              .then((song) => (song ? go({ id: 'fullscan', song }) : toSongs(r.songId, r.notice)))
+          }
+        />
+      );
       break;
+    case 'fullscan': {
+      const { song } = screen;
+      content = <FullScanScreen song={song} onDone={(id, toast) => toSongs(id, undefined, toast)} onCancel={() => toSongs(song.id)} />;
+      break;
+    }
     case 'youtube':
       content = (
         <YouTubeAddScreen
-          key={screen.rescan?.videoId ?? 'add'}
+          key={`${screen.rescan?.videoId ?? 'add'}:${screen.mode ?? 'quick'}`}
           rescanVideoId={screen.rescan?.videoId}
+          initialMode={screen.mode}
           onDone={(songId, notice) => toSongs(songId, notice)}
           onCancel={() => toSongs(screen.rescan ? youTubeSongId(screen.rescan.videoId) : undefined)}
         />

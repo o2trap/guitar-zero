@@ -1,6 +1,7 @@
 import { Fragment, useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { sfx } from '../audio/sfx';
 import { deleteAllSongs } from '../storage/db';
+import { deleteAllBackings } from '../storage/stems';
 import { requestPersistence } from '../storage/persist';
 import { formatEstimate } from '../storage/reanalysis';
 import type { ReanalysePlan } from '../storage/reanalysisQueue';
@@ -8,7 +9,7 @@ import { reanalysisQueue } from '../storage/reanalysisService';
 import { DIFFICULTIES, DIFFICULTY_LABELS, type Settings } from '../types';
 import { AdjustRow, RowRange } from '../ui/AdjustRow';
 import { Dialog } from '../ui/Dialog';
-import { signed } from '../ui/format';
+import { formatBytes, signed } from '../ui/format';
 import { InstallHelpDialog } from '../ui/InstallButton';
 import { ScreenShell } from '../ui/ScreenShell';
 import { useSettings } from '../ui/SettingsContext';
@@ -17,6 +18,7 @@ import { useMenuNav, type MenuItemProps } from '../ui/useMenuNav';
 import { LevelMeter } from './play/LevelMeter';
 import { micErrorHelp } from './play/micHelp';
 import { useAudioInputs, useMic, useMicPermissionGranted } from './play/useMic';
+import { loadStemsApi, stemsBuilt } from './stems/stemsApi';
 import { StoragePanel } from './StoragePanel';
 import { inputModePatch } from './tutorial/steps';
 import { useStorageInfo } from './useStorageInfo';
@@ -39,7 +41,13 @@ type Row =
   | { kind: 'difficulty'; label: string }
   | { kind: 'inputMode'; label: string }
   | { kind: 'device'; label: string }
-  | { kind: 'action'; id: 'persist' | 'deleteAll' | 'reanalyse' | 'install' | 'back' | 'testMic' | 'calibrate'; label: string; sub?: string; danger?: boolean };
+  | {
+      kind: 'action';
+      id: 'persist' | 'deleteAll' | 'reanalyse' | 'install' | 'back' | 'testMic' | 'calibrate' | 'deleteBackings' | 'deleteModel';
+      label: string;
+      sub?: string;
+      danger?: boolean;
+    };
 
 function songs(n: number): string {
   return `${n} song${n === 1 ? '' : 's'}`;
@@ -66,6 +74,9 @@ export function SettingsScreen({ onBack, onCalibrate }: { onBack: () => void; on
   const install = useInstallPrompt();
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [confirmReanalyse, setConfirmReanalyse] = useState(false);
+  const [confirmBackings, setConfirmBackings] = useState(false);
+  const [modelNote, setModelNote] = useState<string | null>(null);
+  const showModel = useMemo(() => stemsBuilt(), []);
   const [plan, setPlan] = useState<ReanalysePlan | null>(null);
   const [queued, setQueued] = useState<number | null>(null);
   const refreshPlan = useCallback(() => {
@@ -108,11 +119,15 @@ export function SettingsScreen({ onBack, onCalibrate }: { onBack: () => void; on
     if (onCalibrate) r.push({ kind: 'action', id: 'calibrate', label: 'Re-run calibration', sub: calibratedSub });
     r.push({ kind: 'action', id: 'reanalyse', label: 'Re-analyse all songs', sub: reanalyseSub(plan, queued) });
     if (!storage.persisted) r.push({ kind: 'action', id: 'persist', label: 'Ask browser to keep my songs' });
+    if (storage.backings && storage.backings.count > 0) {
+      r.push({ kind: 'action', id: 'deleteBackings', label: 'Delete backing tracks', sub: `${storage.backings.count} · ${formatBytes(storage.backings.bytes)} · songs, chords and scores are kept` });
+    }
+    if (showModel) r.push({ kind: 'action', id: 'deleteModel', label: 'Delete the stem separation model', sub: modelNote ?? 'Frees its space; Full scan downloads it again when needed' });
     r.push({ kind: 'action', id: 'deleteAll', label: 'Delete all songs', danger: true });
     if (install.visible) r.push({ kind: 'action', id: 'install', label: 'Install app' });
     r.push({ kind: 'action', id: 'back', label: 'Back' });
     return r;
-  }, [storage.persisted, install.visible, micMode, preview.mic, preview.error, onCalibrate, calibratedSub, plan, queued]);
+  }, [storage.persisted, storage.backings, showModel, modelNote, install.visible, micMode, preview.mic, preview.error, onCalibrate, calibratedSub, plan, queued]);
 
   const adjust = (row: Row, delta: -1 | 1) => {
     if (row.kind === 'toggle') {
@@ -148,16 +163,28 @@ export function SettingsScreen({ onBack, onCalibrate }: { onBack: () => void; on
       else if (row.id === 'reanalyse') setConfirmReanalyse(true);
       else if (row.id === 'install') install.install();
       else if (row.id === 'persist') void requestPersistence().then(refreshStorage);
+      else if (row.id === 'deleteBackings') setConfirmBackings(true);
+      else if (row.id === 'deleteModel') {
+        void loadStemsApi()
+          .then((api) => api.deleteModel())
+          .then(
+            () => {
+              setModelNote('Deleted — Full scan downloads it again when needed');
+              refreshStorage();
+            },
+            () => setModelNote("Couldn't delete it (nothing stored?)"),
+          );
+      }
     }
   };
 
-  const firstStorage = rows.findIndex((r) => r.kind === 'action' && (r.id === 'reanalyse' || r.id === 'persist' || r.id === 'deleteAll'));
+  const firstStorage = rows.findIndex((r) => r.kind === 'action' && (r.id === 'reanalyse' || r.id === 'persist' || r.id === 'deleteBackings' || r.id === 'deleteModel' || r.id === 'deleteAll'));
   const firstInput = rows.findIndex((r) => r.kind === 'inputMode');
   const micHelp = preview.error ? micErrorHelp(preview.error) : null;
 
   const nav = useMenuNav({
     count: rows.length,
-    enabled: !confirmDelete && !confirmReanalyse && !install.helpOpen,
+    enabled: !confirmDelete && !confirmReanalyse && !confirmBackings && !install.helpOpen,
     isDisabled: (i) => {
       const r = rows[i];
       if (r?.kind === 'action' && r.id === 'reanalyse') return !plan || plan.count === 0 || queued !== null;
@@ -233,6 +260,25 @@ export function SettingsScreen({ onBack, onCalibrate }: { onBack: () => void; on
           ]}
         >
           <p>This removes every song, chart and best score from this device. You'll need the original files to add them again.</p>
+        </Dialog>
+      )}
+      {confirmBackings && (
+        <Dialog
+          title="Delete backing tracks?"
+          onClose={() => setConfirmBackings(false)}
+          actions={[
+            { label: 'Cancel', variant: 'ghost', onSelect: () => setConfirmBackings(false) },
+            {
+              label: 'Delete',
+              variant: 'danger',
+              onSelect: () => {
+                setConfirmBackings(false);
+                void deleteAllBackings().then(refreshStorage, refreshStorage);
+              },
+            },
+          ]}
+        >
+          <p>This removes every “guitar removed” backing track from this device. Songs, chords and best scores stay; those songs play their original audio until you run Full scan again.</p>
         </Dialog>
       )}
       {confirmReanalyse && plan && (

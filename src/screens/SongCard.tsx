@@ -68,6 +68,7 @@ export function SongCard({
   oldChart = {},
   onUpgradeAction,
   onRescan,
+  onFullScan,
 }: {
   song: SongRecord;
   difficulty: Difficulty;
@@ -85,7 +86,10 @@ export function SongCard({
   onUpgradeAction?: () => void;
   /** YouTube songs: scan the video again (omit where tab capture isn't supported). */
   onRescan?: () => void;
+  /** Stage 4: "Remove guitar" — make a backing track (omit where a full scan isn't possible). */
+  onFullScan?: () => void;
 }) {
+  const stems = song.stems?.status ?? 'none';
   const best = song.best?.[difficulty];
   const timer = useRef<number | undefined>(undefined);
   const longPressed = useRef(false);
@@ -131,7 +135,7 @@ export function SongCard({
         <SongArt id={song.id} title={song.title} art={song.art} badge={song.source === 'youtube' ? 'YouTube' : undefined} />
         <span className="gz-card__title">{song.title}</span>
         {song.artist && <span className="gz-card__artist">{song.artist}</span>}
-        {(showRepick || chordSource || improving || upgrade?.kind === 'failed') && (
+        {(showRepick || chordSource || improving || upgrade?.kind === 'failed' || stems === 'ready') && (
           <span className="gz-card__badges">
             {(upgrade?.kind === 'running' || upgrade?.kind === 'queued') && (
               <span className="gz-card__badge gz-card__badge--improving" role="status" title={upgrade.kind === 'queued' ? 'Queued: re-analysing with the new chord engine' : 'Re-analysing with the new chord engine'}>
@@ -151,6 +155,11 @@ export function SongCard({
               </span>
             )}
             {showRepick && <span className="gz-card__badge">Re-pick file to play</span>}
+            {stems === 'ready' && (
+              <span className="gz-card__badge gz-card__badge--stems" title="Full scan done: plays a backing track without the guitar (switch to the original in the pause menu)">
+                ♪ Guitar removed
+              </span>
+            )}
           </span>
         )}
       </button>
@@ -171,6 +180,19 @@ export function SongCard({
         <button type="button" className="gz-chip gz-card__tool" tabIndex={-1} onClick={onPasteSheet} aria-keyshortcuts="P" aria-label={`Paste a chord sheet for ${song.title}`}>
           Paste sheet <kbd>P</kbd>
         </button>
+        {onFullScan && stems !== 'ready' && (
+          <button
+            type="button"
+            className="gz-chip gz-card__tool gz-card__tool--wide gz-card__tool--stems"
+            tabIndex={-1}
+            onClick={onFullScan}
+            aria-keyshortcuts="G"
+            aria-label={`Remove the guitar from ${song.title} (full scan)`}
+            title={stems === 'failed' ? `The last full scan failed${song.stems?.error ? `: ${song.stems.error}` : ''}. Try again.` : 'Full scan: make a backing track without the guitar'}
+          >
+            {stems === 'failed' ? '↻ Remove guitar' : '♪ Remove guitar'} <kbd>G</kbd>
+          </button>
+        )}
         {onRescan && (
           <button type="button" className="gz-chip gz-card__tool gz-card__tool--wide" tabIndex={-1} onClick={onRescan} aria-label={`Rescan ${song.title} from YouTube`} title="Scan the video again (your chord edits are kept)">
             ↻ Rescan
