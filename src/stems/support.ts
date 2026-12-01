@@ -97,8 +97,8 @@ async function probeWebGPU(gpu: GPULike | undefined): Promise<GPUAdapterLike | n
     if (!adapter) return null;
     // A fallback adapter is a software rasteriser: slower than WASM.
     if (adapter.isFallbackAdapter || adapter.info?.isFallbackAdapter) return null;
-    // The model's largest intermediate tensors are well over the 128 MiB default binding size on
-    // some layers only when limits are tiny; require at least the WebGPU defaults.
+    // Require at least the WebGPU default binding size (128 MiB); smaller limits mean a very
+    // constrained (mobile / virtual) adapter.
     const lim = adapter.limits;
     if (lim?.maxStorageBufferBindingSize !== undefined && lim.maxStorageBufferBindingSize < 128 * 1024 * 1024) return null;
     return adapter;

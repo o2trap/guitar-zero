@@ -29,12 +29,7 @@ function configureOrt(): void {
 }
 
 async function createSession(model: Uint8Array, backend: StemBackend): Promise<{ session: ort.InferenceSession; backend: StemBackend; note?: string }> {
-  const opts = (ep: StemBackend): ort.InferenceSession.SessionOptions => ({
-    executionProviders: [ep],
-    graphOptimizationLevel: 'all',
-    // Fewer, larger allocations; we feed fixed-size segments.
-    enableMemPattern: ep === 'wasm',
-  });
+  const opts = (ep: StemBackend): ort.InferenceSession.SessionOptions => ({ executionProviders: [ep], graphOptimizationLevel: 'all' });
   if (backend === 'webgpu') {
     try {
       return { session: await ort.InferenceSession.create(model, opts('webgpu')), backend: 'webgpu' };
