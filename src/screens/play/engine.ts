@@ -309,6 +309,7 @@ export class PlayEngine {
     hw?.flash(judgement);
     hw?.setCombo(result.combo, result.multiplier);
     hw?.setOverdrive(result.zeroActive);
+    if (result.zeroEnded) sfx.play('zeroOff', 0.7);
     if (judgement === 'perfect') sfx.play('perfect', 0.45);
     else if (judgement === 'good') sfx.play('hit', 0.45);
     else sfx.play('miss', 0.5);
@@ -355,7 +356,7 @@ export class PlayEngine {
     if (this.state !== 'playing') return;
     if (this.session.keeper.activateZero()) {
       this.highway?.setOverdrive(true);
-      sfx.play('combo');
+      sfx.play('zeroOn', 0.9);
       this.highway?.shake(0.5);
     }
   }

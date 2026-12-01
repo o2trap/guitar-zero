@@ -6,6 +6,8 @@ import { ScreenShell } from '../ui/ScreenShell';
 import { prefersReducedMotion, useSettings } from '../ui/SettingsContext';
 import { Stars } from '../ui/Stars';
 import { useMenuNav } from '../ui/useMenuNav';
+import type { RunOutcome } from '../progression/progress';
+import { RunRewards } from './profile/RunRewards';
 
 function useCountUp(target: number, ms: number, skip: boolean): number {
   const [v, setV] = useState(skip ? target : 0);
@@ -33,6 +35,7 @@ export function ResultsScreen({
   practice,
   input = 'tap',
   tutorial,
+  rewards = null,
   onPlayAgain,
   onTryLevel,
   onSongSelect,
@@ -46,6 +49,8 @@ export function ResultsScreen({
   input?: InputMode;
   /** Tutorial practice song: achievement banner + Continue. */
   tutorial?: { achievement: string | null; onContinue: () => void };
+  /** Stage 5: XP, level-ups, achievements and themes earned by this run. */
+  rewards?: RunOutcome | null;
   onPlayAgain: () => void;
   onTryLevel: (d: Difficulty) => void;
   onSongSelect: () => void;
@@ -144,7 +149,17 @@ export function ResultsScreen({
             <dt>Max combo</dt>
             <dd>{summary.maxCombo}</dd>
           </div>
+          {(summary.zeroActivations ?? 0) > 0 && (
+            <div className="gz-stats--zero">
+              <dt>Zero Mode bonus</dt>
+              <dd>
+                +{formatScore(summary.zeroBonus ?? 0)}
+                <small> ×{summary.zeroActivations}</small>
+              </dd>
+            </div>
+          )}
         </dl>
+        {rewards && <RunRewards outcome={rewards} reduced={reduced} />}
         {nudge && <p className="gz-tip">Nice playing! Ready for {DIFFICULTY_LABELS[nudge]}? More chords and faster strumming.</p>}
         <div className="gz-row">
           {actions.map((a, i) => (

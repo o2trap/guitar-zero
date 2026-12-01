@@ -18,10 +18,15 @@ const DB_VERSION = 3;
 const SETTINGS_KEY = 'settings';
 /** Player progress lives next to the settings (same store, own key): no schema bump needed. */
 const PROGRESS_KEY = 'progress';
+/** Untouched copy of a stage-3 progress record, written once before it is first upgraded (never lose data). */
+const PROGRESS_BACKUP_KEY = 'progress-v1-backup';
 /** Re-analysis bookkeeping (failures / back-off, "(old chart)" marks, pending reviews), keyed by song id. */
 const REANALYSIS_KEY = 'reanalysis';
 
-/** Player progress (stage 3: tutorial; stage 5 grows achievements/unlocks). */
+/**
+ * Player progress, stage-3 view. Stage 5 stores a superset under the same key (XP, stats,
+ * dated achievements… see src/progression/types.ts); these two fields keep their meaning.
+ */
 export interface Progress {
   tutorialComplete: boolean;
   /** Achievement ids, in the order earned. Stage 3 placeholder: 'tutorial-complete'. */
@@ -319,12 +324,45 @@ export async function loadProgress(): Promise<Progress> {
   }
 }
 
+/** The stored progress record as-is (stage 3 or stage 5 shape, or undefined). */
+export async function loadProgressRaw(): Promise<unknown> {
+  return (await db()).get('settings', PROGRESS_KEY);
+}
+
+/**
+ * Read-modify-write the progress record in one transaction. `fn` gets the raw stored value
+ * and returns the object to store. The first time a stage-3 record (no `version`) is
+ * replaced, an untouched copy is kept under 'progress-v1-backup'.
+ */
+export async function updateProgressRaw<T extends object>(fn: (raw: unknown) => T): Promise<T> {
+  const tx = (await db()).transaction('settings', 'readwrite');
+  const raw: unknown = await tx.store.get(PROGRESS_KEY);
+  const next = fn(raw);
+  const ops: Promise<unknown>[] = [tx.store.put(next as Record<string, unknown>, PROGRESS_KEY)];
+  if (raw && typeof raw === 'object' && !('version' in raw) && (await tx.store.count(PROGRESS_BACKUP_KEY)) === 0) {
+    ops.push(tx.store.put(raw as Record<string, unknown>, PROGRESS_BACKUP_KEY));
+  }
+  await Promise.all([...ops, tx.done]);
+  return next;
+}
+
 /** Mark the tutorial done and award its achievement. Resolves with the new progress (and whether the achievement is new). */
 export async function completeTutorial(): Promise<{ progress: Progress; newAchievement: boolean }> {
-  const prev = await loadProgress();
-  const newAchievement = !prev.achievements.includes('tutorial-complete');
-  const progress: Progress = { tutorialComplete: true, achievements: newAchievement ? [...prev.achievements, 'tutorial-complete'] : prev.achievements };
-  await (await db()).put('settings', progress, PROGRESS_KEY);
+  let newAchievement = false;
+  let progress: Progress = DEFAULT_PROGRESS;
+  await updateProgressRaw((raw) => {
+    const prev = sanitizeProgress(raw);
+    newAchievement = !prev.achievements.includes('tutorial-complete');
+    progress = { tutorialComplete: true, achievements: newAchievement ? [...prev.achievements, 'tutorial-complete'] : prev.achievements };
+    // Keep every other field (stage 5 XP, stats, dates…); stage 5 code dates the new achievement.
+    const base = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+    const dates = base.unlockedAt && typeof base.unlockedAt === 'object' ? (base.unlockedAt as Record<string, unknown>) : undefined;
+    return {
+      ...base,
+      ...progress,
+      ...(dates && newAchievement ? { unlockedAt: { ...dates, 'tutorial-complete': Date.now() } } : {}),
+    };
+  });
   return { progress, newAchievement };
 }
 

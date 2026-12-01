@@ -14,7 +14,7 @@ A free, open-source guitar-learning rhythm game that runs entirely in your brows
 | 2 | YouTube embed + tab-capture "quick scan" at 2x speed | **In progress** |
 | 3 | Microphone scoring + calibration tutorial | **In progress** |
 | 4 | Full scan with stem separation (Demucs `htdemucs_6s` via ONNX Runtime Web) + synced muted video + pitch-preserving practice speed | **In progress** |
-| 5 | Progression, achievements, Zero Mode, themes | Planned |
+| 5 | Progression, achievements, Zero Mode, themes | **In progress** |
 
 Details and checklists: [docs/ROADMAP.md](docs/ROADMAP.md).
 
@@ -48,6 +48,12 @@ Details and checklists: [docs/ROADMAP.md](docs/ROADMAP.md).
 
 (Made with a synthetic four-chord WAV uploaded through the UI and an invented example sheet.)
 
+| Zero Mode | Results: XP and unlocks | Profile | Highway themes |
+|---|---|---|---|
+| ![Zero Mode overdrive with the ZERO MODE! pop](docs/screenshots/zero-mode.png) | ![Results with XP gained, level up and new achievements](docs/screenshots/results-xp.png) | ![Profile overview: level, title, XP bar, stats](docs/screenshots/profile.png) | ![Theme picker with locked and unlocked themes](docs/screenshots/themes.png) |
+
+(Run played by a script pressing Space on the chart's strum times over the synthetic WAV; the profile shots use a seeded progress record.)
+
 ## Levels and scoring
 
 Every analysed song gets three levels, built once and stored with the song:
@@ -62,6 +68,46 @@ Scoring has two tracks:
 - **Strumming:** each strum is Perfect (100) / Good (50) / Miss on timing.
 - **Chord changes:** a change is clean when it's on time *and* the right chord (+150 / +75 bonus). In **mic mode** the chord is checked by listening to your guitar; a wrong chord caps that strum at Good and misses the change. In **tap mode** chords are not checked, only timing (the results screen says so).
 - Overall accuracy = 60% strumming + 40% changes → grade S/A/B/C and 1–5 stars. Combo multiplier x2/x4/x8 at 10/25/50.
+
+## Progression (stage 5)
+
+Everything is stored on this device (IndexedDB, next to your settings). There are no accounts.
+
+**XP and levels.** Every finished song earns XP, shown line by line on the results screen:
+
+| Part | XP |
+|---|---|
+| Score | 0.6 × √score (10 000 points → 60) |
+| Accuracy | 120 × accuracy² |
+| Clean chord changes | 2 each, up to 120 |
+| Max combo | 0.4 × combo, up to 100 |
+| Grade | S +60 · A +30 · B +10 |
+| Level multiplier | Beginner ×1 · Advanced ×1.35 · Pro ×1.75 (applied to the lines above) |
+| Practice (slower speed, loop, or the tutorial song) | ×0.4, and no first-clear bonus |
+| First clear of a song on a level (≥ 50 % accuracy, not practice) | +150 × level multiplier |
+| First song of the day | +100 |
+
+Levels go from 1 to 50; reaching level *L* takes `60·(L−1)^1.8 + 140·(L−1)` XP in total (level 2 at 200, 10 at 4 392, 50 at 73 006). Titles change every few levels: *Open Strings*, *Chord Chaser*, *Strum Cadet*, *Barre Raider*, *Groove Engineer*, *Riff Runner*, *Neon Picker*, *Fretboard Phantom*, *Rhythm Machine*, *Highway Legend* and, at 50, *Absolute Zero*.
+
+**Achievements.** 31 of them (5 hidden until earned), checked after each song and after actions such as saving in the chord editor, pasting a chord sheet, adding a song or a YouTube video, calibrating and finishing the tutorial. Examples: first song, 10 / 50 / 100 songs, first S grade, 100 and 500 combo, 10 clean changes in a row, a Pro clear, all three levels of one song, Zero Mode once and 5 times in one song, a song in mic mode, a song at 50 % speed, a 3- and 7-day streak. New ones pop up on the results screen (or as a toast elsewhere). The stage 3 *Tutorial complete* achievement carries over.
+
+**Zero Mode.** The ZERO meter (top right) fills as you play well: Perfect +4 %, Good +2 %, clean chord change +3 %, +5 % every 10 combo and +5 % every 8 Perfects in a row. A miss or a missed change takes 10 % off. When it glows, trigger it with **Z**, gamepad **Y**, or by tapping the meter. For the next 8 strums on Beginner, 12 on Advanced or 16 on Pro, every point (strums and change bonuses) is doubled; misses don't end it early. The highway shifts to the theme's overdrive colours, its edges pulse with the beat and speed lines rush past, with a synthesised cue at the start and the end. With reduced motion the edges glow steadily and there are no speed lines. The results screen shows the *Zero Mode bonus* (the extra points it earned). In mic mode it is triggered the same way; a "strum a big chord to trigger" gesture is not implemented.
+
+**Highway themes.** Pick one in **Profile → Themes** (small previews show each look). Neon, Sunset and Ice are available from the start; the rest unlock:
+
+| Theme | Look | Unlock |
+|---|---|---|
+| Midnight Arcade | Amber and pink under a striped sun | Level 3 |
+| Deep Sea | Teal light over rolling waves | Level 8 |
+| Solar Flare | Orange heat and scan lines | *Spotless* (first S grade) |
+| Retro Vector | Green wireframe on pure black | Level 15 |
+| Aurora | Mint and violet curtains over a dot field | *Seven Nights* (7-day streak) |
+
+Themes only recolour the scene; chord cards keep their chord-family colours (and the colour-blind palette), and every theme keeps a dark track with bright edges.
+
+**Profile.** Main menu → **Profile**: level, title, XP bar, stats (songs played, total strums, best combo, S grades, clean changes, Zero Mode triggers, time played, best streak, favourite song), the achievements grid with the date each was earned, and the theme picker.
+
+**Backup.** Progress lives only in this browser. **Profile → Export progress** saves a JSON file; **Import progress** merges a backup into this device (higher XP and stats win, achievements from both are kept with the earliest date) and never removes anything. When the stage 3 progress record is first upgraded, an untouched copy is kept in IndexedDB as `progress-v1-backup`.
 
 ## YouTube quick scan (stage 2)
 
@@ -223,7 +269,9 @@ React screens (title, menu, analysis, play, results)
    ├─ Stems core (lazy chunk)     → Demucs htdemucs_6s via ONNX Runtime Web (WebGPU / WASM)
    ├─ YouTube IFrame embed + tab capture (getDisplayMedia, this tab only)
    │     AudioWorklet recorder → gate (ads/buffering) → time map → same Essentia worker
-   └─ IndexedDB (idb)             → songs, charts, best scores, settings, backing tracks
+   ├─ Progression (src/progression) → XP, levels, achievements, theme unlocks;
+   │                                  emitProgressEvent({ type: 'editor-saved' }) from any screen
+   └─ IndexedDB (idb)             → songs, charts, best scores, settings, progress, backing tracks
 ```
 
 - **All times are song time**: seconds from the start of the original recording, never wall-clock time. File songs take it from the `AudioContext` clock and playback rate; YouTube songs from the player's `getCurrentTime()`, smoothed by `VideoClock`. The play engine reads it through a small `Transport` interface (`src/screens/play/transport.ts`). See `src/types.ts`.

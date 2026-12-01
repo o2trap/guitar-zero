@@ -6,7 +6,7 @@ import { prefersReducedMotion, useSettings } from '../../ui/SettingsContext';
 import { PlayEngine, type EngineState, type HudState, type PracticeState } from './engine';
 import { isWebGLAvailable, levelFor } from './gameBridge';
 import { Hud } from './Hud';
-import { Countdown, JudgementPop, type Pop } from './Overlays';
+import { Countdown, JudgementPop, ZeroPop, type Pop } from './Overlays';
 import { PauseMenu } from './PauseMenu';
 import type { PlayResult } from './PlayScreen';
 import { PracticeBar } from './PracticeBar';
@@ -19,6 +19,8 @@ import { BufferTransport, type Transport } from './transport';
 import { Dialog } from '../../ui/Dialog';
 import { WaitingOverlay } from './WaitingOverlay';
 import { openSyncedYouTubeTransport, openYouTubeTransport } from './youtubePlay';
+import { RunTracker } from '../../progression/runTracker';
+import { useEffectiveTheme } from '../../progression/useProgress';
 
 /**
  * What the run plays.
@@ -94,6 +96,12 @@ export function PlaySession({
   const [showPractice, setShowPractice] = useState(false);
   const [webgl, setWebgl] = useState(true);
   const [fatal, setFatal] = useState<string | null>(null);
+  /** "ZERO MODE!" pop: id per activation, 0 = hidden. */
+  const [zeroPop, setZeroPop] = useState(0);
+  const zeroPops = useRef(0);
+  const theme = useEffectiveTheme(settings.highwayTheme);
+  const themeRef = useRef(theme);
+  themeRef.current = theme;
 
   // Latest callbacks/settings without re-creating the engine.
   const live = useRef({ onFinish, settings, initialTrack });
@@ -110,6 +118,7 @@ export function PlaySession({
     let transport: Transport | null = null;
     const stopInputs: (() => void)[] = [];
     const videoHost = videoRef.current;
+    const tracker = new RunTracker();
 
     const makeTransport = async (): Promise<Transport> => {
       const track = live.current.initialTrack;
@@ -172,15 +181,22 @@ export function PlaySession({
           root,
           colorBlind: s.colorBlind,
           reducedMotion: prefersReducedMotion(s),
-          theme: s.highwayTheme,
+          theme: themeRef.current,
           latencyOffsetMs: s.latencyOffsetMs,
           callbacks: {
-            onState: setState,
+            onState: (st) => {
+              tracker.state(st);
+              setState(st);
+            },
             onHud: setHud,
             onJudgement: (j, c) => setPop({ j, strum: c.strum, change: c.change, id: ++popId }),
             onCountdown: setCount,
-            onPractice: setPractice,
-            onFinish: (summary, isPractice) => live.current.onFinish({ summary, practice: isPractice, input: mic ? 'mic' : 'tap' }),
+            onPractice: (p) => {
+              tracker.speed(p.speed);
+              setPractice(p);
+            },
+            onFinish: (summary, isPractice) =>
+              live.current.onFinish({ summary, practice: isPractice, input: mic ? 'mic' : 'tap', minSpeed: tracker.minSpeed, playedSec: tracker.playedSec() }),
           },
         });
         // Input: keys / gamepad / STRUM button always (in mic mode they're a fallback and count as tap:
@@ -206,6 +222,7 @@ export function PlaySession({
           stopInputs.push(() => src.stop());
         }
         setWebgl(engine.webgl);
+        tracker.speed(engine.getSpeed());
         setPractice(engine.practiceState());
         setLoading(false);
         engineRef.current = engine;
@@ -226,6 +243,14 @@ export function PlaySession({
       videoHost?.replaceChildren();
     };
   }, [media, song, difficulty, mic]);
+
+  // "ZERO MODE!" pop whenever Zero Mode switches on.
+  useEffect(() => {
+    if (!hud.zeroActive) return;
+    setZeroPop(++zeroPops.current);
+    const t = window.setTimeout(() => setZeroPop(0), 1400);
+    return () => window.clearTimeout(t);
+  }, [hud.zeroActive]);
 
   const pause = useCallback(() => engineRef.current?.pause(), []);
   const resume = useCallback(() => engineRef.current?.resume(), []);
@@ -321,7 +346,7 @@ export function PlaySession({
 
   const paused = state === 'paused';
   return (
-    <div ref={rootRef} className={`gz-play ${reducedMotion ? 'is-calm' : ''} ${isVideo ? 'gz-play--video' : ''}`} data-state={state}>
+    <div ref={rootRef} className={`gz-play ${reducedMotion ? 'is-calm' : ''} ${isVideo ? 'gz-play--video' : ''}`} data-state={state} data-zero={hud.zeroActive || undefined}>
       <div ref={stageRef} className="gz-play__stage" aria-hidden="true" />
       {isVideo && (
         <div className="gz-play__video" aria-label={`YouTube video: ${song.title}`}>
@@ -370,6 +395,7 @@ export function PlaySession({
         />
       )}
       <JudgementPop pop={pop} />
+      <ZeroPop id={zeroPop} />
       <Countdown value={count} />
       {state === 'waiting' && <WaitingOverlay onPause={pause} />}
       <button

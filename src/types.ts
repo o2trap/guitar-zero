@@ -185,6 +185,12 @@ export interface ScoreSummary {
   accuracy: number;
   grade: Grade;
   stars: number;
+  /** Stage 5 (optional, additive): times Zero Mode was triggered this run. */
+  zeroActivations?: number;
+  /** Stage 5: extra points Zero Mode's doubling earned this run. */
+  zeroBonus?: number;
+  /** Stage 5: longest run of clean chord changes in a row. */
+  maxCleanStreak?: number;
 }
 
 export interface Settings {

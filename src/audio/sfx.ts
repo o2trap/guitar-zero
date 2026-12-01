@@ -6,7 +6,7 @@
  * user gesture so iOS Safari unlocks audio.
  */
 
-export type SfxName = 'click' | 'select' | 'back' | 'hit' | 'perfect' | 'miss' | 'count' | 'go' | 'combo';
+export type SfxName = 'click' | 'select' | 'back' | 'hit' | 'perfect' | 'miss' | 'count' | 'go' | 'combo' | 'zeroOn' | 'zeroOff' | 'levelUp' | 'unlock';
 
 type Ctor = typeof AudioContext;
 
@@ -152,6 +152,30 @@ const recipes: Record<SfxName, (c: AudioContext, out: AudioNode, t: number) => v
   combo: (c, o, t) => {
     tone(c, o, t, { type: 'square', from: 400, to: 1600, dur: 0.25, gain: 0.09 });
     tone(c, o, t, { type: 'triangle', from: 800, to: 3200, start: 0.05, dur: 0.25, gain: 0.08 });
+  },
+  // Zero Mode on: a rising detuned saw sweep into a bright power-chord stab + noise whoosh.
+  zeroOn: (c, o, t) => {
+    burst(c, o, t, 0.45, 1800, 0.6, 0.22);
+    tone(c, o, t, { type: 'sawtooth', from: 110, to: 880, dur: 0.32, gain: 0.08 });
+    tone(c, o, t, { type: 'sawtooth', from: 112, to: 890, dur: 0.32, gain: 0.07, detune: 18 });
+    for (const f of [440, 660, 880]) tone(c, o, t, { type: 'square', from: f, start: 0.3, dur: 0.45, gain: 0.05 });
+    tone(c, o, t, { type: 'triangle', from: 1760, start: 0.34, dur: 0.4, gain: 0.06 });
+  },
+  // Zero Mode over: the same chord falling away.
+  zeroOff: (c, o, t) => {
+    for (const f of [660, 440]) tone(c, o, t, { type: 'triangle', from: f, to: f / 2, dur: 0.4, gain: 0.08 });
+    burst(c, o, t, 0.25, 900, 0.8, 0.1);
+  },
+  // Level up: quick major arpeggio.
+  levelUp: (c, o, t) => {
+    [523, 659, 784, 1047].forEach((f, i) => tone(c, o, t, { type: 'triangle', from: f, start: i * 0.08, dur: 0.22, gain: 0.16 }));
+    tone(c, o, t, { type: 'sine', from: 2093, start: 0.32, dur: 0.45, gain: 0.07 });
+  },
+  // Achievement / theme unlocked: two bell-like pings.
+  unlock: (c, o, t) => {
+    tone(c, o, t, { type: 'sine', from: 1319, dur: 0.3, gain: 0.14 });
+    tone(c, o, t, { type: 'sine', from: 1976, start: 0.1, dur: 0.4, gain: 0.12 });
+    tone(c, o, t, { type: 'triangle', from: 3951, start: 0.1, dur: 0.2, gain: 0.03 });
   },
 };
 
