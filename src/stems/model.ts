@@ -209,6 +209,7 @@ function idb(): Promise<IDBPDatabase> {
 async function readCache(info: ModelInfo, env: ModelEnv): Promise<Blob | null> {
   if (!env.caches) return null;
   try {
+    if (!(await env.caches.has(CACHE_NAME))) return null; // don't create an empty cache just to look
     const cache = await env.caches.open(CACHE_NAME);
     const res = await cache.match(info.url);
     if (!res) return null;

@@ -80,6 +80,12 @@ jobs:
       - name: Separation smoke test
         run: node scripts/stems/smoke.mjs "${{ steps.plan.outputs.file }}" --seconds 20 --wasm --out stems-smoke-out
 
+      - name: Compare with the demucs-onnx reference implementation
+        if: always() && hashFiles('stems-smoke-out/mix.wav') != ''
+        run: |
+          python3 -m pip install --quiet demucs-onnx==0.3.4 onnxruntime soundfile
+          python3 scripts/stems/reference_check.py "${{ steps.plan.outputs.file }}" stems-smoke-out 20
+
       - name: Upload audio + report
         if: always()
         uses: actions/upload-artifact@v4
