@@ -10,24 +10,33 @@ export function PreviewStep({
   duration,
   error,
   onQuickScan,
+  onFullScan,
   onChangeVideo,
   rescan = false,
+  initialMode = 'quick',
 }: {
   title: string;
   duration: number;
   error?: string | null;
   onQuickScan: () => void;
+  /** Stage 4: Full scan (1x) — chords + beats + a backing track without the guitar. */
+  onFullScan?: () => void;
+  /** Which mode is focused first (the song card's "Remove guitar" opens on Full scan). */
+  initialMode?: 'quick' | 'full';
   onChangeVideo: () => void;
   /** Scanning a stored song again (chord-engine upgrade): explain what's kept; "Back" instead of "Change video". */
   rescan?: boolean;
 }) {
   const nav = useMenuNav({
     count: 3,
-    isDisabled: (i) => i === 1 || (i === 0 && !!error),
-    onSelect: (i) => (i === 0 ? onQuickScan() : onChangeVideo()),
+    initialIndex: initialMode === 'full' && onFullScan ? 1 : 0,
+    isDisabled: (i) => (i === 1 && !onFullScan) || (i <= 1 && !!error),
+    onSelect: (i) => (i === 0 ? onQuickScan() : i === 1 ? onFullScan?.() : onChangeVideo()),
     onBack: onChangeVideo,
   });
   const half = duration > 0 ? formatTime(duration / 2) : null;
+  const full = duration > 0 ? formatTime(duration) : null;
+  const focused = nav.index === 1 ? 'full' : 'quick';
   return (
     <div className="gz-yt-side">
       <h2 className="gz-yt-side__title">{title || (error ? 'Video unavailable' : 'Loading video…')}</h2>
@@ -55,18 +64,20 @@ export function PreviewStep({
       </p>
       <h3 className="gz-subheading">Scan mode</h3>
       <div className="gz-modes" role="radiogroup" aria-label="Scan mode">
-        <button type="button" className="gz-mode" role="radio" aria-checked={true} {...nav.itemProps(0)}>
+        <button type="button" className="gz-mode" role="radio" aria-checked={focused === 'quick'} {...nav.itemProps(0)}>
           <span className="gz-mode__rate">2x</span>
           <span className="gz-mode__body">
             <span className="gz-mode__name">Quick scan</span>
             <span className="gz-mode__desc">Chords + beats. Takes about half the song's length{half ? ` (~${half})` : ''}.</span>
           </span>
         </button>
-        <button type="button" className="gz-mode" role="radio" aria-checked={false} {...nav.itemProps(1)}>
+        <button type="button" className="gz-mode" role="radio" aria-checked={focused === 'full'} {...nav.itemProps(1)}>
           <span className="gz-mode__rate">1x</span>
           <span className="gz-mode__body">
-            <span className="gz-mode__name">Full scan</span>
-            <span className="gz-mode__desc">Coming soon: separates the guitar out (stage 4).</span>
+            <span className="gz-mode__name">Full scan · remove guitar</span>
+            <span className="gz-mode__desc">
+              Chords + beats + a backing track without the guitar: you play the guitar part. Plays the whole song once{full ? ` (~${full})` : ''}, then separates it on your device.
+            </span>
           </span>
         </button>
       </div>

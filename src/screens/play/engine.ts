@@ -4,14 +4,17 @@
  * forwards input. Per-frame values go straight to CSS variables on `root`.
  *
  * The Transport decides where time comes from: Web Audio for files
- * (BufferTransport) or the YouTube player + VideoClock (YouTubeTransport).
+ * (BufferTransport / DualRateTransport, which hands over to a pitch-preserving
+ * media element below 100%), the YouTube player + VideoClock (YouTubeTransport),
+ * or a backing track with the muted video following it (SyncedVideoTransport).
  */
 import { sfx } from '../../audio/sfx';
-import type { Judgement, LevelChart, ScoreSummary } from '../../types';
+import type { Judgement, LevelChart, PlayTrack, ScoreSummary } from '../../types';
 import { pulseFromPhase } from '../../ui/beat';
 import type { RegisterResult } from '../../game/scoring';
 import { GameSession, Highway3D, type Judged } from './gameBridge';
 import type { InputClock, InputSource } from './input';
+import { isTrackSwitchable } from './mediaTransport';
 import { stepRate } from './rates';
 import type { Transport } from './transport';
 import {
@@ -50,6 +53,11 @@ export interface PracticeState {
   /** Rates on offer (null = any 5% step) and whether slow rates keep the pitch. */
   rates: readonly number[] | null;
   pitchPreserved: boolean;
+  /**
+   * Stage 4: which audio plays when the song has a backing track ('backing' = guitar removed,
+   * 'original' = the file / the video's own sound). null = no backing track for this song.
+   */
+  track: PlayTrack | null;
 }
 
 export interface EngineCallbacks {
@@ -301,6 +309,7 @@ export class PlayEngine {
     hw?.flash(judgement);
     hw?.setCombo(result.combo, result.multiplier);
     hw?.setOverdrive(result.zeroActive);
+    if (result.zeroEnded) sfx.play('zeroOff', 0.7);
     if (judgement === 'perfect') sfx.play('perfect', 0.45);
     else if (judgement === 'good') sfx.play('hit', 0.45);
     else sfx.play('miss', 0.5);
@@ -347,7 +356,7 @@ export class PlayEngine {
     if (this.state !== 'playing') return;
     if (this.session.keeper.activateZero()) {
       this.highway?.setOverdrive(true);
-      sfx.play('combo');
+      sfx.play('zeroOn', 0.9);
       this.highway?.shake(0.5);
     }
   }
@@ -384,7 +393,17 @@ export class PlayEngine {
   }
 
   practiceState(): PracticeState {
-    return { speed: this.speed, loop: { ...this.loop }, practice: this.practice, rates: this.t.rates, pitchPreserved: this.t.pitchPreserved };
+    const t = this.t;
+    const track = isTrackSwitchable(t) && t.hasBacking ? t.track : null;
+    return { speed: this.speed, loop: { ...this.loop }, practice: this.practice, rates: t.rates, pitchPreserved: t.pitchPreserved, track };
+  }
+
+  /** Stage 4: hear the backing track (guitar removed) or the original audio. Doesn't affect scoring. */
+  setTrack(track: PlayTrack): void {
+    const t = this.t;
+    if (!isTrackSwitchable(t) || !t.hasBacking || t.track === track) return;
+    t.setTrack(track);
+    this.emitPractice();
   }
 
   /** Request a practice speed (0.5–1). The transport may snap it (YouTube); the HUD shows the real rate. */

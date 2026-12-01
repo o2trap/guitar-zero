@@ -11,6 +11,7 @@ import { subscribePad } from '../ui/gamepad';
 import { useMenuNav } from '../ui/useMenuNav';
 import { AddSongCard, AddYouTubeCard, SongCard } from './SongCard';
 import { cardUpgrade, oldChartLevels, type CardUpgrade } from './upgradeState';
+import { stemsBuilt } from './stems/stemsApi';
 import { useReanalysis } from './useReanalysis';
 import { videoIdOfSong } from './youtube/ytMeta';
 import { yt } from './youtube/ytBridge';
@@ -35,6 +36,7 @@ export function SongSelect({
   onPasteSheet,
   onRepick,
   onRescan,
+  onFullScan,
   toast: initialToast,
   onBack,
 }: {
@@ -46,6 +48,8 @@ export function SongSelect({
   onRepick?: (song: SongRecord) => void;
   /** YouTube song: scan the video again (result merged; chord edits kept). */
   onRescan?: (song: SongRecord) => void;
+  /** Stage 4: "Remove guitar" (full scan) for a song. */
+  onFullScan?: (song: SongRecord) => void;
   onPlay: (song: SongRecord, d: Difficulty) => void;
   onAnalyze: (file: File) => void;
   onAddYouTube: () => void;
@@ -118,6 +122,17 @@ export function SongSelect({
     }
   }, []);
   const count = songs ? songs.length + 1 + (ytSupport.supported ? 1 : 0) : 0;
+  const stemsOk = useMemo(() => stemsBuilt(), []);
+  /** Where "Remove guitar" is possible: a file with stored audio, or a YouTube video this browser can capture. */
+  const fullScanFor = useCallback(
+    (s: SongRecord): (() => void) | undefined => {
+      if (!onFullScan || !stemsOk || s.stems?.status === 'ready') return undefined;
+      if (s.source === 'file' && s.audio) return () => onFullScan(s);
+      if (s.source === 'youtube' && ytSupport.supported && videoIdOfSong(s)) return () => onFullScan(s);
+      return undefined;
+    },
+    [onFullScan, stemsOk, ytSupport.supported],
+  );
   const initialIndex = songs && focusSongId ? Math.max(0, songs.findIndex((s) => s.id === focusSongId)) : 0;
 
   const nav = useMenuNav({
@@ -203,6 +218,12 @@ export function SongSelect({
         e.preventDefault();
         sfx.play('select');
         onPasteSheet(s);
+      } else if (e.key === 'g' || e.key === 'G') {
+        const act = fullScanFor(s);
+        if (!act) return;
+        e.preventDefault();
+        sfx.play('select');
+        act();
       } else if (e.key === 'r' || e.key === 'R') {
         const act = upgradeAction(s);
         if (!act) return;
@@ -227,7 +248,7 @@ export function SongSelect({
       window.removeEventListener('keydown', onKey);
       unsub();
     };
-  }, [songs, nav.index, removing, message, onEditChords, onPasteSheet, upgradeAction]);
+  }, [songs, nav.index, removing, message, onEditChords, onPasteSheet, upgradeAction, fullScanFor]);
 
   const confirmRemove = async () => {
     const s = removing;
@@ -245,7 +266,7 @@ export function SongSelect({
   };
 
   return (
-    <ScreenShell title="Choose a song" onBack={onBack} hint="←→ song · ↑↓ level · Enter play · E edit chords · P paste sheet · R upgrade · Del remove · Esc back" className="gz-select">
+    <ScreenShell title="Choose a song" onBack={onBack} hint={`←→ song · ↑↓ level · Enter play · E edit chords · P paste sheet · R upgrade${stemsOk ? ' · G remove guitar' : ''} · Del remove · Esc back`} className="gz-select">
       <div className="gz-select__body" onDragOver={(e) => e.preventDefault()} onDrop={onDrop}>
         {error && <p className="gz-warn">{error}</p>}
         <div className="gz-carousel" ref={trackRef} role="listbox" aria-label="Songs" aria-orientation="horizontal">
@@ -267,6 +288,7 @@ export function SongSelect({
                   oldChart={oldChartLevels(s, rq)}
                   onUpgradeAction={upgradeAction(s)}
                   onRescan={s.source === 'youtube' && ytSupport.supported && onRescan && videoIdOfSong(s) ? () => onRescan(s) : undefined}
+                  onFullScan={fullScanFor(s)}
                   onPickLevel={(d) => {
                     if (d === difficulty && nav.index === i) onPlay(s, d);
                     else {
@@ -333,7 +355,7 @@ export function SongSelect({
             { label: 'Remove', variant: 'danger', onSelect: () => void confirmRemove() },
           ]}
         >
-          <p>This deletes the song, its chart and your best scores from this device.</p>
+          <p>This deletes the song, its chart{removing.stems?.status === 'ready' ? ', its backing track' : ''} and your best scores from this device.</p>
         </Dialog>
       )}
       {message && (

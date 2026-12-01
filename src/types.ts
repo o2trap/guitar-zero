@@ -101,7 +101,42 @@ export interface SongRecord {
   audio?: Blob;
   createdAt: number;
   best: Partial<Record<Difficulty, BestScore>>;
+  /**
+   * Stage 4 (optional, additive): the guitar-less backing track made by a full scan. The audio
+   * itself lives in the separate `stems` store (`src/storage/stems.ts`), keyed by the song id.
+   * Missing = 'none'.
+   */
+  stems?: SongStems;
 }
+
+/** Stage 4: state of a song's separated backing track. */
+export interface SongStems {
+  status: 'none' | 'ready' | 'failed';
+  /** Key of the backing in the `stems` store (the song id). */
+  backingKey?: string;
+  /** When the backing was made (ms since epoch). */
+  createdAt?: number;
+  /** Separation engine, e.g. "htdemucs_6s/webgpu". */
+  engine?: string;
+  /** Last failure, when status is 'failed'. */
+  error?: string;
+}
+
+/** Stage 4: what is stored next to a backing Blob. */
+export interface BackingMeta {
+  createdAt: number;
+  engine: string;
+  sampleRate: number;
+  /** Song seconds covered (= chart duration). */
+  duration: number;
+  /** Blob size in bytes. */
+  bytes: number;
+  /** Blob MIME type (e.g. audio/webm;codecs=opus, audio/wav). */
+  mime: string;
+}
+
+/** Which audio plays in a run when a song has a backing track. */
+export type PlayTrack = 'backing' | 'original';
 
 export interface BestScore {
   score: number;
@@ -150,6 +185,12 @@ export interface ScoreSummary {
   accuracy: number;
   grade: Grade;
   stars: number;
+  /** Stage 5 (optional, additive): times Zero Mode was triggered this run. */
+  zeroActivations?: number;
+  /** Stage 5: extra points Zero Mode's doubling earned this run. */
+  zeroBonus?: number;
+  /** Stage 5: longest run of clean chord changes in a row. */
+  maxCleanStreak?: number;
 }
 
 export interface Settings {

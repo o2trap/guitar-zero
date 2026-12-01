@@ -4,6 +4,8 @@ import { Logo } from '../ui/Logo';
 import { ScreenShell } from '../ui/ScreenShell';
 import { useInstallPrompt } from '../ui/useInstallPrompt';
 import { useMenuNav } from '../ui/useMenuNav';
+import { usePlayerProgress } from '../progression/useProgress';
+import { levelForXp, titleForLevel } from '../progression/xp';
 
 interface Item {
   key: string;
@@ -21,6 +23,7 @@ export function MainMenu({
   onTutorial,
   highlightTutorial = false,
   onSettings,
+  onProfile,
   onAbout,
   onBack,
 }: {
@@ -28,10 +31,15 @@ export function MainMenu({
   onTutorial: () => void;
   highlightTutorial?: boolean;
   onSettings: () => void;
+  /** Stage 5: player profile (level, achievements, themes). */
+  onProfile?: () => void;
   onAbout: () => void;
   onBack: () => void;
 }) {
   const install = useInstallPrompt();
+  const progress = usePlayerProgress();
+  const level = progress ? levelForXp(progress.xp) : null;
+  const profileSub = level !== null ? `Level ${level} · ${titleForLevel(level)}` : 'Level, achievements, themes';
   const items = useMemo<Item[]>(() => {
     const list: Item[] = [
       { key: 'play', label: 'Play', sub: 'Pick a song from your device', action: onPlay },
@@ -42,12 +50,13 @@ export function MainMenu({
         badge: highlightTutorial ? 'Start here' : undefined,
         action: onTutorial,
       },
+      ...(onProfile ? [{ key: 'profile', label: 'Profile', sub: profileSub, action: onProfile }] : []),
       { key: 'settings', label: 'Settings', action: onSettings },
       { key: 'about', label: 'About', action: onAbout },
     ];
     if (install.visible) list.push({ key: 'install', label: 'Install app', sub: 'Add to Home Screen', secondary: true, action: install.install });
     return list;
-  }, [onPlay, onTutorial, highlightTutorial, onSettings, onAbout, install.visible, install.install]);
+  }, [onPlay, onTutorial, highlightTutorial, onSettings, onProfile, profileSub, onAbout, install.visible, install.install]);
 
   const nav = useMenuNav({
     count: items.length,
