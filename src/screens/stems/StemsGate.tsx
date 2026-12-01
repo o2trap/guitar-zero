@@ -7,7 +7,8 @@
  *  4. the model download (or cache check) with progress, cancellable.
  * Then `onReady(api, support)`.
  */
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { loadModelNoticeAccepted, saveModelNoticeAccepted } from '../../storage/stems';
 import { Dialog } from '../../ui/Dialog';
 import { formatBytes } from '../../ui/format';
@@ -36,7 +37,15 @@ function errorText(err: unknown): string {
   return err instanceof Error && err.message ? err.message : 'Unknown error';
 }
 
-export function StemsGate({
+/**
+ * Rendered into <body>: the gate can sit inside panels that create their own containing block
+ * (backdrop-filter / transform), which would clip a fixed-position modal.
+ */
+export function StemsGate(props: { onReady: (api: StemsApi, support: StemSupport) => void; onCancel: () => void; onQuickScan?: () => void }) {
+  return createPortal(<GateDialogs {...props} />, document.body) as ReactNode;
+}
+
+function GateDialogs({
   onReady,
   onCancel,
   onQuickScan,

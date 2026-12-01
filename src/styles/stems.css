@@ -84,3 +84,9 @@
   font-size: 0.85rem;
   margin-right: 4px;
 }
+
+.gz-practice__track .gz-chip {
+  font-size: 0.6rem;
+  padding-inline: 10px;
+  white-space: nowrap;
+}
