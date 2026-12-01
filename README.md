@@ -13,7 +13,7 @@ A free, open-source guitar-learning rhythm game that runs entirely in your brows
 | 1 | File upload → chord chart → 3D highway, plus title, menu and results screens | **In progress** |
 | 2 | YouTube embed + tab-capture "quick scan" at 2x speed | **In progress** |
 | 3 | Microphone scoring + calibration tutorial | **In progress** |
-| 4 | Full scan with stem separation (Demucs `htdemucs_6s` via ONNX Runtime Web) + synced muted video | Planned |
+| 4 | Full scan with stem separation (Demucs `htdemucs_6s` via ONNX Runtime Web) + synced muted video + pitch-preserving practice speed | **In progress** |
 | 5 | Progression, achievements, Zero Mode, themes | Planned |
 
 Details and checklists: [docs/ROADMAP.md](docs/ROADMAP.md).
@@ -29,6 +29,12 @@ Details and checklists: [docs/ROADMAP.md](docs/ROADMAP.md).
 | ![YouTube preview and scan mode](docs/screenshots/youtube-add.png) | ![Share-prompt guide](docs/screenshots/youtube-share-guide.png) | ![Quick scan in progress](docs/screenshots/youtube-scan.png) | ![Play mode with the YouTube video](docs/screenshots/play-youtube.png) |
 
 (The YouTube screenshots use a dev-only mock player, not real YouTube; see [Developing the YouTube screens](#developing-the-youtube-screens).)
+
+| Full scan: model notice | Full scan: removing the guitar | Playing over the backing track |
+|---|---|---|
+| ![Model notice: size, source, licence status](docs/screenshots/stems-notice.png) | ![Full scan progress with ETA](docs/screenshots/stems-progress.png) | ![Play mode: muted video synced to the backing track](docs/screenshots/play-youtube-stems.png) |
+
+(Dev mocks for YouTube and the stem separator: `?mock-youtube&mock-stems`. Nothing is really separated in these shots.)
 
 | Tutorial: headphones | Latency calibration | Chord check | Practice song | Settings → Input |
 |---|---|---|---|---|
@@ -62,7 +68,7 @@ Scoring has two tracks:
 Add a song from YouTube without downloading anything: Guitar Zero plays the video in its own page and listens to **this tab** while it plays.
 
 1. **Song select → Add from YouTube** (only shown in desktop Chrome / Edge; elsewhere the Add-song card explains why). Paste a link: `youtube.com/watch?v=…`, `youtu.be/…`, Shorts, embed and `music.youtube.com` links all work.
-2. Check the video in the embedded player, read the notice and pick **Quick scan (2x)**. (**Full scan (1x)**, which separates the guitar out first, arrives in stage 4.)
+2. Check the video in the embedded player, read the notice and pick **Quick scan (2x)** — or **Full scan (1x)**, which also removes the guitar (see [Full scan](#full-scan-and-backing-tracks-stage-4)).
 3. Before Chrome's share prompt opens, a short guide shows what to pick:
    1. Pick **This tab** (Guitar Zero)
    2. Turn on **Also share tab audio**
@@ -72,7 +78,7 @@ Add a song from YouTube without downloading anything: Guitar Zero plays the vide
 4. The video plays at **2x** while the scan listens (Chrome 109+ mutes the tab locally while it's shared; older versions let you hear the 2x audio, and the guide warns you). Status chips show **Capturing / Paused for ad / Buffering / Analysing**, with song coverage and an ETA of about half the song's length. Ads, buffering and pauses are skipped; every chord and beat is mapped back to **song time** from the player's own clock, never wall-clock time. **Cancel**, or Chrome's **Stop sharing** bar, stops the scan and puts the player back.
 5. The chart (chords, beats and all three levels) is saved on your device as `yt:<video id>`. No audio is stored. Adding the same video again just jumps to it in your library.
 
-**Playing a YouTube song:** the video plays at 1x with its **original audio** from the embed (separated stems come in stage 4), shown as a screen above the highway's horizon (a band across the top on narrow portrait screens). The game clock follows the video. The count-in holds the video at 0:00, then starts it. If an ad or buffering stops the video, the game freezes and shows **Waiting for YouTube…**, then counts back in once the video plays again. Practice speed uses YouTube's own speeds between 50% and 100% (usually 50 / 75 / 100%), keeps the pitch, and the HUD shows the speed that's really playing. Section loops seek the video, and the pause menu pauses it. If YouTube reports an error mid-song (video removed, embedding turned off), a dialog explains it and offers Quit.
+**Playing a YouTube song:** the video plays at 1x with its **original audio** from the embed (or, after a full scan, muted over the guitar-less backing track), shown as a screen above the highway's horizon (a band across the top on narrow portrait screens). The game clock follows the video. The count-in holds the video at 0:00, then starts it. If an ad or buffering stops the video, the game freezes and shows **Waiting for YouTube…**, then counts back in once the video plays again. Practice speed uses YouTube's own speeds between 50% and 100% (usually 50 / 75 / 100%), keeps the pitch, and the HUD shows the speed that's really playing. Section loops seek the video, and the pause menu pauses it. If YouTube reports an error mid-song (video removed, embedding turned off), a dialog explains it and offers Quit.
 
 **Timing accuracy:** the delay between the player and the captured audio is only estimated (about 0.1 s of real time, which is 0.2 s of song time at 2x). If a scanned chart feels consistently early or late, correct it with **Settings → latency offset**.
 
@@ -82,7 +88,7 @@ Add a song from YouTube without downloading anything: Guitar Zero plays the vide
 
 ### Developing the YouTube screens
 
-Headless browsers can't run the real share prompt or reach YouTube. In `npm run dev`, add `?mock-youtube` to the URL to swap in a fake player, capture and scan (`src/screens/youtube/devMock.ts`). Options: `?mock-youtube=unsupported|denied|no-audio|wrong-surface|stop-share|no-suppress|embed-blocked`, `&mock-error=12` (player error 12 s into play mode), `&mock-fast=8` (faster scan), `&mock-hold=0.4` (freeze progress at 40%), `&mock-ad=20` (fake ad at 0:20 in play mode). The mock only loads behind `import.meta.env.DEV`, so production builds don't include it.
+Headless browsers can't run the real share prompt or reach YouTube. In `npm run dev`, add `?mock-youtube` to the URL to swap in a fake player, capture and scan (`src/screens/youtube/devMock.ts`). Add `&mock-stems` for a fake stem separator (`src/screens/stems/devStemsMock.ts`: `?mock-stems=weak|fail`, `&mock-stems-hold=0.4` freezes separation at 40%); it works without `mock-youtube` too, for audio files. Options: `?mock-youtube=unsupported|denied|no-audio|wrong-surface|stop-share|no-suppress|embed-blocked`, `&mock-error=12` (player error 12 s into play mode), `&mock-fast=8` (faster scan), `&mock-hold=0.4` (freeze progress at 40%), `&mock-ad=20` (fake ad at 0:20 in play mode). The mock only loads behind `import.meta.env.DEV`, so production builds don't include it.
 
 ## Mic mode and the tutorial (stage 3)
 
@@ -108,6 +114,38 @@ Play your real guitar: the game listens through the microphone, finds each strum
 - *Timing feels off:* re-run calibration with the headphones you play with. Bluetooth headphones add 150 ms or more; wired is much better.
 
 **Browser notes.** Works in current Chrome, Edge, Firefox and Safari, including **iPad Safari over HTTPS**. Echo cancellation, noise suppression and auto-gain are turned **off** so the mic hears your guitar as it is (that's another reason headphones are required). Audio is analysed on your device and thrown away; nothing is recorded or uploaded.
+
+## Full scan and backing tracks (stage 4)
+
+A **full scan** makes a backing track without the guitar, so you play the guitar part yourself over the rest of the band. It runs Demucs **`htdemucs_6s`** (six stems: drums, bass, other, vocals, guitar, piano) on your device with ONNX Runtime Web; the backing is every stem except the guitar.
+
+- **Audio files:** switch on **Also remove the guitar** while a new file is analysed, or press **Remove guitar** (**G**) on a song card. The song is decoded, separated (progress, ETA, cancellable), the backing is encoded and stored. Chords stay mix-based (from the full song), as before.
+- **YouTube:** pick **Full scan (1x)** in the scan-mode choice (or **Remove guitar** on a YouTube card). The video plays **once at normal speed** while the tab is captured (same capture, ad/buffering gate and time map as the quick scan, at rate 1); chords and beats come from that capture, then tab sharing stops and the captured audio is separated. Captured audio is laid out on the **song timeline**: anything not captured (ads, buffering, a skipped bit) is **silence** in the backing, at the right song times. **Only the backing is stored, never the captured audio.**
+- **Before the first full scan** a notice shows the model's **size**, its **source (Hugging Face)** and its **licence status**: *the model's licence is unverified — the maintainer accepted this risk*. Nothing downloads until you press **Download**; then a progress bar shows the download, and the model stays cached in the browser (**Settings → Storage → Delete the stem separation model** removes it).
+- **Weak devices** (little memory, few cores, iOS memory limits) are told why full scan isn't available and get **Quick scan** instead. WebGPU is used where available, otherwise single-threaded WASM (slower).
+- A failed or cancelled full scan never touches the song: chart, audio and best scores stay; the card offers **Remove guitar** again.
+
+**Playing with a backing track** (the card shows **♪ Guitar removed**):
+
+- **YouTube:** the embed plays **muted**, as the picture only; our backing track is the sound **and the master clock**. The video follows the audio (details below). If the video stalls for more than a second (buffering, an ad) the backing pauses, the game shows **Waiting for YouTube…** and counts back in when the video plays again.
+- **Files:** the backing plays through the same path as the original audio.
+- **Backing: guitar removed / original** in the practice bar, the pause menu, the top-bar chip or the **B** key switches to the original audio (the file, or the video's own sound) and back, at the current position. The choice is remembered for the session.
+
+**Practice speed keeps the pitch now** for audio files too: below 100% the song plays through an `<audio>` element with `preservesPitch` (plus the `webkit`/`moz` prefixes); at 100% it stays on Web Audio.
+
+### How the transports work
+
+The play engine reads song time through a small `Transport` interface (`src/screens/play/transport.ts`); stage 4 adds three (`src/screens/play/mediaTransport.ts`):
+
+- **`MediaElementTransport`** — an `HTMLAudioElement` with `preservesPitch = true`, rate 50–100%. `currentTime` only moves in coarse steps, so song time is **interpolated with `performance.now()` × rate** from an anchor; a fresh `currentTime` reading more than **50 ms** away re-anchors, smaller differences are slewed out (≤ 30 ms per second) so the highway never jumps. Output latency is subtracted (the shared `AudioContext`'s `outputLatency + baseLatency`, the same output device). A negative start runs a silent count-in pre-roll on the wall clock; the clock holds at the start point until the element really moves, keeps running past the end (the engine ends the run), and a `waiting` element longer than 300 ms counts as stalled.
+- **`DualRateTransport`** (file songs) — **Web Audio `BufferTransport` at 100%** (sample-accurate count-in; the mic shares its `AudioContext`, so strum times map exactly), **`MediaElementTransport` below 100%**, handing over at the current song time. *Decision:* a media element's start-up and clock are only accurate to a frame or two after interpolation, which is fine for slowed-down practice (where scores aren't saved) but not worth losing Web Audio's exact clock at full speed. The same switch changes between original and backing.
+- **`SyncedVideoTransport`** (YouTube + backing) — a state machine run every frame:
+  - *starting:* after `play(t)` the video is seeked to `t` and played while the audio waits; the clock holds at `t`. Once the video really moves, the audio starts **at the video's position**. A video that hasn't started after 3 s (a pre-roll ad) reports `stalled`.
+  - *playing:* the audio is the clock. Every frame: a video that paused by itself is told to play; a video that is frozen or buffering for more than **1 s** pauses the audio (→ *waiting*); otherwise, outside a 0.7 s cooldown after any seek, **|video − audio| > 50 ms seeks the video** to the audio time plus a learned *seek lead* (how late seeks land), so the next landing is on time.
+  - *waiting:* audio paused, video left playing so the ad / buffering finishes; `stalled` until the video moves again, then the engine pauses, counts in and plays from the frozen time.
+  - Seeks move both (the video aimed ahead by the seek lead); pause pauses both; a rate change is **snapped to the video's own rates and applied to both** (`player.setPlaybackRate()` and the audio's `playbackRate`). The backing ending ends the song.
+
+The stems core (`src/stems/**`: support check, model download/cache, separation worker, backing encode) is loaded lazily through `src/screens/stems/stemsApi.ts`; a build without it shows *Full scan unavailable in this build*. Backing tracks live in their own IndexedDB store (`src/storage/stems.ts`), keyed by song id (file hash or `yt:<id>`); deleting a song deletes its backing, and **Settings → Storage** shows their size with **Delete backing tracks**.
 
 ## Fixing chords
 
@@ -179,17 +217,19 @@ React screens (title, menu, analysis, play, results)
    ├─ Three.js highway (WebGL)    → chords scroll towards the strike line
    ├─ Input sources               → TapInput (keys / touch / gamepad) or
    │                                MicInputSource (src/mic: AudioWorklet → onset + chroma → chord check)
-   ├─ Transport (song clock)      → Web Audio clock for files,
-   │                                YouTube player + VideoClock for videos
+   ├─ Transport (song clock)      → Web Audio clock for files (pitch-preserving <audio> below 100%),
+   │                                YouTube player + VideoClock for videos,
+   │                                backing <audio> as master + muted video following (stage 4)
+   ├─ Stems core (lazy chunk)     → Demucs htdemucs_6s via ONNX Runtime Web (WebGPU / WASM)
    ├─ YouTube IFrame embed + tab capture (getDisplayMedia, this tab only)
    │     AudioWorklet recorder → gate (ads/buffering) → time map → same Essentia worker
-   └─ IndexedDB (idb)             → songs, charts, best scores, settings
+   └─ IndexedDB (idb)             → songs, charts, best scores, settings, backing tracks
 ```
 
 - **All times are song time**: seconds from the start of the original recording, never wall-clock time. File songs take it from the `AudioContext` clock and playback rate; YouTube songs from the player's `getCurrentTime()`, smoothed by `VideoClock`. The play engine reads it through a small `Transport` interface (`src/screens/play/transport.ts`). See `src/types.ts`.
 - Analysis runs off the main thread so the UI stays responsive.
 - Sound effects are synthesised with Web Audio. No audio samples ship with the app.
-- No cross-origin isolation: we do not send COOP/COEP headers, because they would break the YouTube iframe embed. So multithreaded ONNX Runtime WASM (which needs `crossOriginIsolated`) is not used; stage 4 will use WebGPU or single-threaded WASM.
+- No cross-origin isolation: we do not send COOP/COEP headers, because they would break the YouTube iframe embed. So multithreaded ONNX Runtime WASM (which needs `crossOriginIsolated`) is not used; stage 4 uses WebGPU or single-threaded WASM.
 
 ## Browser support
 
@@ -210,7 +250,7 @@ In the app, the add-from-YouTube screen says: *"YouTube is a third-party service
 
 ## Privacy
 
-Nothing leaves your device. No accounts, no analytics, no server-side processing. Songs, charts and scores are stored in your browser's IndexedDB; clear site data to remove them. The YouTube embed and video thumbnails, if you use YouTube songs, are loaded from Google and are subject to Google's privacy policy. Captured tab audio is analysed in memory and thrown away; only the chart is kept.
+Nothing leaves your device. No accounts, no analytics, no server-side processing. Songs, charts and scores are stored in your browser's IndexedDB; clear site data to remove them. The YouTube embed and video thumbnails, if you use YouTube songs, are loaded from Google and are subject to Google's privacy policy. Captured tab audio is analysed in memory and thrown away; only the chart is kept — and, after a full scan, the guitar-less backing track made from it (stored on your device only). The stem separation model is downloaded from Hugging Face the first time you run a full scan, after a notice.
 
 ## Your songs stay on your device
 
@@ -225,7 +265,9 @@ Nothing leaves your device. No accounts, no analytics, no server-side processing
 - **Chord vocabulary** is major and minor triads only (a limitation of Essentia's `ChordsDetection`). Sevenths, sus and extended chords are reduced to the nearest triad. The chord editor and sheet paste already use 7 / maj7 / m7 labels; their diagrams show the matching triad until the 7th-chord shapes land.
 - **Pasted chord sheets aren't aligned to the audio yet**: they're spread over the song's beat grid and need timing fixes in the editor.
 - **No audio preview for YouTube songs in the chord editor** (the playhead runs silently).
-- **Demucs weights licence is unclear.** The Demucs code is MIT, but we found no explicit licence grant for the `htdemucs_6s` pretrained weights. Stage 4 will only load weights from a user-visible source once this is resolved; the weights are not in this repository.
+- **Demucs weights licence is unverified.** The Demucs code is MIT, but we found no explicit licence grant for the `htdemucs_6s` pretrained weights. Decision (maintainer, 2026-11-30): ship stem separation anyway, loading the ONNX weights at runtime from Hugging Face (never bundled, not in this repository), and **the maintainer accepted that risk**. The app shows the size, source and licence status before the first download.
+- **YouTube full scans are mono.** Tab capture is mixed down to mono, so the separator gets the same signal on both channels and the backing is mono. Ads and missed bits are silent in the backing.
+- **Pitch-preserving practice speed depends on the browser** (`preservesPitch`); where it's missing, slower speeds lower the pitch a little and the practice bar says so. The tutorial's generated song keeps the old Web Audio path (pitch drops when slowed).
 - **No copyrighted audio** is included in the repository. Test fixtures are synthesised at test time.
 
 ## Contributing

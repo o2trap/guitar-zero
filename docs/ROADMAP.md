@@ -57,11 +57,19 @@ Each stage ships as a working, deployable app. Stage 1 is done; stage 2 is in pr
 
 ## Stage 4: Full scan with stems + synced video
 
-- [ ] Resolve the `htdemucs_6s` weights licence before shipping anything
-- [ ] Demucs `htdemucs_6s` via ONNX Runtime Web (WebGPU, single-threaded WASM fallback)
-- [ ] Analyse the guitar stem for a more accurate chart
-- [ ] Muted video synced to separated audio
-- [ ] Weights loaded only from a user-visible source
+- [x] Weights licence: unverified; the maintainer accepted the risk (2026-11-30). Notice before the first download (size, source, licence status)
+- [ ] Demucs `htdemucs_6s` via ONNX Runtime Web (WebGPU, single-threaded WASM fallback) — stems core (`src/stems/**`), separate branch
+- [x] Weights loaded at runtime from Hugging Face (a user-visible source), never bundled
+- [x] Full scan for audio files: after upload ("Also remove the guitar") and from the song card ("Remove guitar"), with progress, ETA and cancel
+- [x] YouTube Full scan (1x): capture + gate + time map at rate 1, chords/beats from the capture, ad gaps silent in the backing; only the backing is stored
+- [x] Device check: weak devices get an explanation and Quick scan only
+- [x] Backing tracks in their own IndexedDB store; deleted with the song; sizes + "Delete backing tracks" in Settings → Storage
+- [x] Muted video synced to the backing (audio = master clock; video seeked when > 50 ms off; stalls > 1 s pause the audio)
+- [x] Backing: guitar removed / original toggle (practice bar, pause menu, B)
+- [x] Pitch-preserving practice speed for audio files (`<audio>` + `preservesPitch` below 100%)
+- [ ] Analyse the guitar stem for a more accurate chart (experiment; charts stay mix-based for now)
+- [ ] Stereo tab capture for YouTube full scans (the recorder downmixes to mono)
+- [ ] Measure media-element latency per browser on real devices
 
 ## Stage 5: Progression and polish
 

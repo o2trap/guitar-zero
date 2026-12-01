@@ -443,6 +443,9 @@ export class DualRateTransport implements Transport, TrackSwitchable {
     if (!first) throw new Error('No playable audio for this song.');
     this.cur = first.t;
     this.curKey = first.key;
+    // Warm up the pitch-preserving element now (it loads its metadata), so the first switch to a
+    // slower speed doesn't wait for it.
+    this.get('stretch', this._track);
   }
 
   private get(kind: EngineKind, track: PlayTrack): Transport | null {
