@@ -22,7 +22,7 @@ env:
 jobs:
   smoke:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
         with:
@@ -85,6 +85,23 @@ jobs:
         run: |
           python3 -m pip install --quiet demucs-onnx==0.3.4 onnxruntime soundfile
           python3 scripts/stems/reference_check.py "${{ steps.plan.outputs.file }}" stems-smoke-out 20
+
+      # The real browser path: Vite-bundled module Worker + onnxruntime-web in headless Chrome,
+      # served without COOP/COEP (as in production), single-threaded WASM.
+      - name: Browser smoke (Chrome, WASM)
+        if: always() && steps.plan.outputs.file != ''
+        timeout-minutes: 15
+        run: |
+          npm i --no-save puppeteer-core@25.19.0
+          node scripts/stems/browser-smoke.mjs "${{ steps.plan.outputs.file }}" --backend wasm --seconds 10
+
+      # WebGPU EP on SwiftShader (no GPU on the runner): checks that the graph loads and runs on the
+      # WebGPU backend at all. Very slow, so informative only.
+      - name: Browser smoke (Chrome, WebGPU on SwiftShader, informative)
+        if: always() && steps.plan.outputs.file != ''
+        continue-on-error: true
+        timeout-minutes: 25
+        run: node scripts/stems/browser-smoke.mjs "${{ steps.plan.outputs.file }}" --backend webgpu --seconds 7 --timeout 1400
 
       - name: Upload audio + report
         if: always()

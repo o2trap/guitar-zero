@@ -74,7 +74,7 @@ export const SEGMENTS_PER_MINUTE = (60 * MODEL_SAMPLE_RATE) / (SEGMENT_SAMPLES *
  * SIMD build in Node on a GitHub Actions runner (see docs/STEMS.md); browsers are similar on a
  * mid-range laptop. WebGPU: integrated-GPU ballpark (discrete GPUs are several times faster).
  */
-export const SECONDS_PER_SEGMENT: Record<StemBackend, number> = { webgpu: 3, wasm: 30 };
+export const SECONDS_PER_SEGMENT: Record<StemBackend, number> = { webgpu: 3, wasm: 20 };
 
 export function estimateSecondsPerMinute(backend: StemBackend, cores?: number): number {
   let perSegment = SECONDS_PER_SEGMENT[backend];
