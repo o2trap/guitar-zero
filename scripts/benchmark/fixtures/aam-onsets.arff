@@ -1,0 +1,7 @@
+% Hand-written fixture: onset table without chords.
+@RELATION onsets
+@ATTRIBUTE 'Onset Time' NUMERIC
+@ATTRIBUTE Instrument STRING
+@DATA
+0.0,'piano'
+0.5,'bass'

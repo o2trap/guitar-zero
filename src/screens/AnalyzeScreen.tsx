@@ -64,7 +64,7 @@ export function AnalyzeScreen({ file, onDone, onCancel }: { file: File; onDone: 
 
   const pct = Math.round(progress.progress * 100);
   return (
-    <ScreenShell title="Analysing" hint="Esc cancel" className="gz-analyze">
+    <ScreenShell title={progress.upgrade ? 'Upgrading chords' : 'Analysing'} hint="Esc cancel" className="gz-analyze">
       <div className="gz-panel gz-analyze__panel" aria-busy={!error}>
         <p className="gz-analyze__song">{titleFromFileName(file.name)}</p>
         {error ? (
@@ -96,7 +96,11 @@ export function AnalyzeScreen({ file, onDone, onCancel }: { file: File; onDone: 
             <p className="gz-analyze__stage" aria-live="polite">
               {STAGE_TEXT[progress.stage]}… <span className="gz-muted">{pct}%</span>
             </p>
-            <p className="gz-muted gz-small">Everything happens on your device. First analysis of a song can take a little while; after that it's instant.</p>
+            <p className="gz-muted gz-small">
+              {progress.upgrade
+                ? 'This song is already in your library — re-analysing it with the improved chord engine (one-time). Your chord edits and best scores are kept.'
+                : "Everything happens on your device. First analysis of a song can take a little while; after that it's instant."}
+            </p>
             <button className="gz-btn gz-btn--ghost" {...nav.itemProps(0)}>
               Cancel
             </button>

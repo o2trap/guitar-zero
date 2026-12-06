@@ -12,7 +12,7 @@ A free, open-source guitar-learning rhythm game that runs entirely in your brows
 |---|---|---|
 | 1 | File upload → chord chart → 3D highway, plus title, menu and results screens | **In progress** |
 | 2 | YouTube embed + tab-capture "quick scan" at 2x speed | **In progress** |
-| 3 | Microphone scoring + calibration tutorial | Planned |
+| 3 | Microphone scoring + calibration tutorial | **In progress** |
 | 4 | Full scan with stem separation (Demucs `htdemucs_6s` via ONNX Runtime Web) + synced muted video | Planned |
 | 5 | Progression, achievements, Zero Mode, themes | Planned |
 
@@ -30,6 +30,18 @@ Details and checklists: [docs/ROADMAP.md](docs/ROADMAP.md).
 
 (The YouTube screenshots use a dev-only mock player, not real YouTube; see [Developing the YouTube screens](#developing-the-youtube-screens).)
 
+| Tutorial: headphones | Latency calibration | Chord check | Practice song | Settings → Input |
+|---|---|---|---|---|
+| ![Tutorial welcome and headphones check](docs/screenshots/tutorial-headphones.png) | ![Metronome calibration](docs/screenshots/tutorial-calibration.png) | ![Chord check: strum G](docs/screenshots/tutorial-chord-check.png) | ![Practice song on the highway](docs/screenshots/tutorial-practice.png) | ![Input settings with mic level meter](docs/screenshots/settings-input.png) |
+
+(Taken in headless Chromium with its fake microphone, which has no guitar: meters sit at zero and nothing is detected. They show the screens, not detection quality.)
+
+| Chord editor | Chord picker | Paste a chord sheet |
+|---|---|---|
+| ![Chord editor timeline](docs/screenshots/editor.png) | ![Chord picker with type-ahead](docs/screenshots/editor-picker.png) | ![Paste a chord sheet with live preview](docs/screenshots/sheet-paste.png) |
+
+(Made with a synthetic four-chord WAV uploaded through the UI and an invented example sheet.)
+
 ## Levels and scoring
 
 Every analysed song gets three levels, built once and stored with the song:
@@ -42,7 +54,7 @@ Every analysed song gets three levels, built once and stored with the song:
 
 Scoring has two tracks:
 - **Strumming:** each strum is Perfect (100) / Good (50) / Miss on timing.
-- **Chord changes:** a change is clean when it's on time *and* the right chord (+150 / +75 bonus). Until mic scoring (stage 3) chords are not checked, only timing.
+- **Chord changes:** a change is clean when it's on time *and* the right chord (+150 / +75 bonus). In **mic mode** the chord is checked by listening to your guitar; a wrong chord caps that strum at Good and misses the change. In **tap mode** chords are not checked, only timing (the results screen says so).
 - Overall accuracy = 60% strumming + 40% changes → grade S/A/B/C and 1–5 stars. Combo multiplier x2/x4/x8 at 10/25/50.
 
 ## YouTube quick scan (stage 2)
@@ -72,6 +84,75 @@ Add a song from YouTube without downloading anything: Guitar Zero plays the vide
 
 Headless browsers can't run the real share prompt or reach YouTube. In `npm run dev`, add `?mock-youtube` to the URL to swap in a fake player, capture and scan (`src/screens/youtube/devMock.ts`). Options: `?mock-youtube=unsupported|denied|no-audio|wrong-surface|stop-share|no-suppress|embed-blocked`, `&mock-error=12` (player error 12 s into play mode), `&mock-fast=8` (faster scan), `&mock-hold=0.4` (freeze progress at 40%), `&mock-ad=20` (fake ad at 0:20 in play mode). The mock only loads behind `import.meta.env.DEV`, so production builds don't include it.
 
+## Mic mode and the tutorial (stage 3)
+
+Play your real guitar: the game listens through the microphone, finds each strum and checks the chord.
+
+1. **Main menu → Tutorial** (highlighted with *Start here* until you finish it). Steps, with progress dots and *Skip tutorial* at any time:
+   1. **Headphones.** Put them on: the game hears your guitar, not the song. Through speakers the mic hears the backing track too and can't tell it from your playing, so strums and chords get scored wrong. Choose *No mic — use tap mode* to play with keys / touch / gamepad instead (the mic and chord steps are skipped).
+   2. **Microphone.** Allow the mic when the browser asks, then strum: the live meter should jump past the pink line (the sensitivity gate). The first second says *Stay quiet* while the mic measures the room noise.
+   3. **Latency calibration.** 4 clicks to listen, then 16 clicks at 90 BPM with a pulsing ring. Mute the strings and strum on every click (tap players: Space, the pad or gamepad A). The game measures how late your strums arrive and saves it as the latency offset; you see the delay, the spread (jitter) and how many clicks it caught. If it can't lock on, try again.
+   4. **Chord check.** G, C, D and Em diagrams, one at a time. Strum the chord; the game shows what it hears. After 3 misses you get tips (tune up, get closer to the mic, press just behind the frets) and can skip that chord.
+   5. **Practice song.** *Neon Starter* (G–C–D–Em, 90 BPM, ~46 s) on Beginner through the normal game, scored, then results and the *Tutorial complete* achievement. The backing track (drums, bass, pad and a guide guitar) is generated in your browser; no recorded audio ships with the app.
+   6. **Done.** *You're calibrated* → Song select.
+2. **Settings → Input:** *Input* (Tap / keys or Microphone), *Microphone* (device picker, listed once the mic is allowed), *Mic sensitivity* with a live level meter (strums quieter than the pink line are ignored), and *Re-run calibration*. Switching input mode marks calibration as not done: the delay of a mic and of a key press differ a lot, and there is one latency offset, so re-run it for the input you use.
+3. **Playing in mic mode:** the game asks once per session (every reload) whether you're wearing headphones. A **MIC** chip in the top bar shows the input level and the last chord heard (✓ right / ✗ wrong). The on-screen STRUM button, Space and gamepad A still work as a fallback, but count as taps (timing only, chord not checked).
+
+**How strums are timed.** The mic shares the game's AudioContext, so for audio-file songs a strum's time maps exactly onto the song clock; for YouTube songs it goes through `performance.now()` to the video clock. The calibrated offset is then applied. Strums are reported about 0.2 s after you play (the chord needs that long to be heard), but they are judged at the moment you actually strummed. YouTube timing can sit a few tens of ms off; nudge **Settings → Latency offset** if a video feels consistently early or late.
+
+**Troubleshooting**
+- *Meter doesn't move:* pick another device in Settings → Input, raise Mic sensitivity, check the OS input level / that the right input is selected, and move the mic closer.
+- *Mic blocked:* Chrome / Edge: icon left of the address bar → Site settings → Microphone → Allow. Firefox: mic icon in the address bar → remove *Blocked*. Safari (Mac): Safari → Settings for this website → Microphone. iPad / iPhone: Settings app → Safari → Microphone, then reload.
+- *"Needs a secure page":* the mic only works on `https://` (or `localhost`).
+- *Wrong chords:* tune up (an out-of-tune string can turn G into another chord), let all strings ring, strum firmly. The chord vocabulary is major and minor triads.
+- *Timing feels off:* re-run calibration with the headphones you play with. Bluetooth headphones add 150 ms or more; wired is much better.
+
+**Browser notes.** Works in current Chrome, Edge, Firefox and Safari, including **iPad Safari over HTTPS**. Echo cancellation, noise suppression and auto-gain are turned **off** so the mic hears your guitar as it is (that's another reason headphones are required). Audio is analysed on your device and thrown away; nothing is recorded or uploaded.
+
+## Fixing chords
+
+Automatic chord detection can't be right on every song, so you can fix the chart yourself. Everything stays on your device.
+
+**Open the editor** from song select (the **✎ Edit chords** button under a song card, key **E**, gamepad **Y**) or from the pause menu (**Fix chords**: the editor opens at the moment you paused; when you leave it, the run restarts with the new chart).
+
+**The timeline** shows the song's chord track as coloured blocks (same colours as the highway), with the beat grid, a playhead and zoom. **Play** previews the song from the playhead using the audio stored with the song (file songs). YouTube songs (and files saved without audio) have no preview yet: the playhead runs silently so you can still follow along.
+
+| Action | Keyboard | Gamepad | Touch / mouse |
+|---|---|---|---|
+| Select previous / next chord | ← / → | d-pad ← / → | tap a block |
+| Move the playhead | Shift+← / → (one beat), Home / End | — | tap the ruler or a block |
+| Play / pause | Space | Y | ▶ button |
+| Change chord (picker) | Enter or C | A | *Change chord*, double-click a block |
+| Split at the playhead | S | X | *Split* |
+| Merge with the next chord | M | — | *Merge →* |
+| Delete (a neighbour fills the gap) | Delete / Backspace | — | *Delete* |
+| Insert a one-beat "no chord" gap | N | — | *No chord* |
+| Move the chord's start | , / . (Alt: its end) | LB / RB | drag a block's left edge |
+| Snap to beat on/off | G (hold Shift while dragging for free movement) | — | *Snap to beat* |
+| Zoom | + / − | d-pad ↑ / ↓ | − / + |
+| Undo / redo | Ctrl/Cmd+Z, Ctrl/Cmd+Shift+Z (or Ctrl+Y) | LT / RT | ↶ / ↷ |
+| Save | Ctrl/Cmd+S | Start | *Save chords* |
+
+The **chord picker** has all 12 roots × major, minor, 7, maj7 and m7, plus *No chord*. Type a name (`F#m7`, `Bb`, `Dsus4`; anything outside the game's chords maps to the nearest one), pick a recent chord (keys 1–8) or one already used in the song.
+
+**Saving** rebuilds all three levels from your chords. If the song has best scores you choose **Keep scores** or **Clear scores**. The automatic chords are kept, so **Reset to automatic** always works (it's undoable, and saving it marks the song as not edited). Edited songs show a **✎ Edited** badge, sheet-based ones a **♫ Sheet** badge. A future analysis upgrade re-analyses songs but never overwrites chords you edited: it only refreshes the automatic copy behind *Reset to automatic*.
+
+### Paste a chord sheet
+
+**Paste sheet** on the song card (key **P**, gamepad **X**) or **Paste chord sheet** in the editor: paste the chords from a chord website into the big text box and the preview shows what was understood, section by section, with chord diagrams and warnings. *Your pasted sheet stays on this device* (it isn't even saved, only the chords you keep).
+
+The parser understands chord-over-lyrics sheets (lyrics, tabs and site clutter are ignored), inline `[C]ChordPro` and `{c: Chorus}` / `{soc}` directives, headers like `[Chorus]`, `Verse 1:`, `Intro: C G Am F`, bar notation `| C . . . | G | Am F |` (with `%` and `||: :||`), repeats (`x2`, `(x4)`, `Chorus x2`, `Repeat chorus`, or a bare `Chorus` header with no chords), and `N.C.`. Flats become sharps. Chords outside the game's vocabulary are simplified and listed in a warning (slash chord → its upper chord, sus/add9/6/aug → major, dim → minor, 9/11/13 → 7, m9 → m7, maj9 → maj7), while the preview keeps the original spelling.
+
+**Capo:** "Capo 2", "capo on 3rd fret", `{capo: 3}`… is detected. Chord sheets show the *shapes*; with a capo the song *sounds* higher, so the game uses the sounding chords (written + capo). Adjust **Capo** and **Transpose** before using the chords if the sheet's key doesn't match the recording.
+
+**Use these chords** lines the sheet up with the recording, then opens the editor so you can check the timing:
+
+- **File songs with stored audio:** the song is analysed once more in the background with per-beat chord evidence (*Listening to the song… 42%*, the first time only: the evidence stays in memory for the session, so changing the capo / transpose and trying again is instant). The aligner (`src/sheet/hmmAlign.ts`) walks through the sheet's chords in order over the beat grid with a hidden semi-Markov model: each chord lasts at least about a beat, bar notation (`| C . . . |`) sets its expected length, a chord can be skipped (at a cost), and music the sheet doesn't cover (a count-in, an intro it leaves out, a break) is absorbed and keeps the automatic chords. Sheets often list each section only once: the **section-aware** mode lets the song jump back to the start of any section at a section boundary, so a sheet with *Verse / Chorus / Bridge* still lines up with *Verse Chorus Verse Chorus Bridge Chorus*; it is used only when it explains the audio clearly better than reading the sheet straight through. Chord boundaries land on beats.
+- **Doesn't match?** The alignment is compared with what the analysis hears on its own. If the sheet doesn't seem to fit the recording (wrong song, wrong key, capo mix-up) you're told before anything changes, and every transposition (±1…±11 semitones) is tried: *Moved −2 semitones they fit 98%… — Transpose −2 and use*. You can also **Use anyway**, or go back and fix the sheet.
+- **YouTube songs** (no audio is stored) and songs saved without audio fall back to spreading the sheet's chords over the automatic chord changes (`naiveAlign` in `src/sheet/align.ts`). *For exact timing, use Rescan.*
+
+On realistic synthetic band recordings with the true chord sequence pasted as the sheet, the aligned chords are right ~98% of the time on clean mixes and ~95% on dense, detuned mixes (vs ~86% / ~71% for the automatic chords on the same audio); a sheet listing each section once is lined up as well as a fully written one (`npx vitest run src/sheet/hmmAlign` prints the numbers).
+
 ## Getting started
 
 Requires Node.js 22 and npm.
@@ -96,6 +177,8 @@ React screens (title, menu, analysis, play, results)
    │     RhythmExtractor2013      → BPM + beat grid
    │
    ├─ Three.js highway (WebGL)    → chords scroll towards the strike line
+   ├─ Input sources               → TapInput (keys / touch / gamepad) or
+   │                                MicInputSource (src/mic: AudioWorklet → onset + chroma → chord check)
    ├─ Transport (song clock)      → Web Audio clock for files,
    │                                YouTube player + VideoClock for videos
    ├─ YouTube IFrame embed + tab capture (getDisplayMedia, this tab only)
@@ -115,7 +198,7 @@ React screens (title, menu, analysis, play, results)
 | File upload + play (stage 1) | Yes | Yes | Yes | Yes | |
 | YouTube tab capture (stage 2) | Yes (also Opera) | No | No | No | Needs `preferCurrentTab` and `suppressLocalAudioPlayback`, which only Chromium supports |
 | WebGPU stem separation (stage 4) | 113+ | 141+ on Windows | Safari 26 | iPadOS 26 | Falls back to WASM where WebGPU is missing |
-| Mic scoring (stage 3) | Yes | Yes | Yes | Yes | **Use headphones**, or the mic hears the backing track |
+| Mic scoring (stage 3) | Yes | Yes | Yes | Yes (HTTPS) | **Use headphones**, or the mic hears the backing track. Needs `getUserMedia` + AudioWorklet; echo cancellation off |
 
 ## YouTube notice
 
@@ -135,10 +218,13 @@ Nothing leaves your device. No accounts, no analytics, no server-side processing
 - Songs persist across visits. The app asks for persistent storage (`navigator.storage.persist()`); if the browser doesn't grant it, it may still clear storage when the disk is nearly full.
 - **iPhone / iPad Safari:** add Guitar Zero to your Home Screen (the app ships a web app manifest). Otherwise Safari may clear site data after 7 days without a visit.
 - Delete songs any time in **Settings → Storage**.
+- Songs re-analyse automatically when the chord engine improves (in the background, one at a time, paused while you play); your chord edits are kept. Songs without stored audio show *Re-pick file to upgrade chords*, YouTube songs offer **Rescan**, and **Settings → Storage → Re-analyse all songs** runs everything again. See [docs/screenshots/reanalyse.png](docs/screenshots/reanalyse.png).
 
 ## Known limitations
 
-- **Chord vocabulary** is major and minor triads only (a limitation of Essentia's `ChordsDetection`). Sevenths, sus and extended chords are reduced to the nearest triad.
+- **Chord vocabulary** is major and minor triads only (a limitation of Essentia's `ChordsDetection`). Sevenths, sus and extended chords are reduced to the nearest triad. The chord editor and sheet paste already use 7 / maj7 / m7 labels; their diagrams show the matching triad until the 7th-chord shapes land.
+- **Pasted chord sheets aren't aligned to the audio yet**: they're spread over the song's beat grid and need timing fixes in the editor.
+- **No audio preview for YouTube songs in the chord editor** (the playhead runs silently).
 - **Demucs weights licence is unclear.** The Demucs code is MIT, but we found no explicit licence grant for the `htdemucs_6s` pretrained weights. Stage 4 will only load weights from a user-visible source once this is resolved; the weights are not in this repository.
 - **No copyrighted audio** is included in the repository. Test fixtures are synthesised at test time.
 

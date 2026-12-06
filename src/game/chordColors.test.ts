@@ -54,6 +54,17 @@ describe('chordColors', () => {
     expect(parseChord('A#:min')).toMatchObject({ label: 'A#m', quality: 'minor' });
   });
 
+  it('seventh chords share their triad family colour and report their type', () => {
+    expect(chordFamilyColor('G7', false)).toBe(chordFamilyColor('G', false));
+    expect(chordFamilyColor('Cmaj7', true)).toBe(chordFamilyColor('C', true));
+    expect(chordFamilyColor('F#m7', false)).toBe(chordFamilyColor('F#m', false));
+    expect(parseChord('G7')?.seventh).toBe('7');
+    expect(parseChord('Cmaj7')?.seventh).toBe('maj7');
+    expect(parseChord('A:min7')).toMatchObject({ label: 'Am', seventh: 'm7' });
+    expect(parseChord('Am')?.seventh).toBeNull();
+    expect(parseChord('C9')?.seventh).toBeNull();
+  });
+
   it('flats map to the same colour as sharps', () => {
     expect(chordFamilyColor('Bb', false)).toBe(chordFamilyColor('A#', false));
   });

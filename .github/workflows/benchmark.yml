@@ -1,0 +1,119 @@
+# Real-audio chord-recognition benchmark (informative). See docs/BENCHMARK.md.
+# Downloads open-licence datasets from Zenodo (cached), runs the app's analyser on them and writes
+# per-dataset WCSR + "songs accurate" figures to the job summary and a JSON artifact.
+# Accuracy never fails the job unless BENCH_MIN_MAJMIN is set (input or repository variable);
+# download/layout/decode/analysis errors always do.
+name: Chord benchmark
+
+on:
+  workflow_dispatch:
+    inputs:
+      dataset:
+        description: Dataset(s) to run
+        type: choice
+        options: [all, guitarset, aam]
+        default: all
+      limit:
+        description: Songs per dataset (empty = default; 0 = all)
+        type: string
+        default: ''
+      seed:
+        description: Subset seed (empty = default 1)
+        type: string
+        default: ''
+      min_majmin:
+        description: Fail below this duration-weighted majmin WCSR (e.g. 0.6 or 60); empty = informative only
+        type: string
+        default: ''
+  pull_request:
+    paths:
+      - 'src/analysis/**'
+      - 'scripts/benchmark/**'
+      - '.github/workflows/benchmark.yml'
+  schedule:
+    - cron: '23 3 * * 1' # Mondays 03:23 UTC
+
+permissions:
+  contents: read
+
+concurrency:
+  group: benchmark-${{ github.ref }}
+  cancel-in-progress: false # benchmark runs are slow and informative: queue, never cancel
+
+jobs:
+  benchmark:
+    name: benchmark (${{ matrix.dataset }})
+    runs-on: ubuntu-latest
+    # Warm cache: ~5-15 min. A cold cache adds the Zenodo downloads.
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        dataset: ${{ fromJSON(github.event_name == 'workflow_dispatch' && inputs.dataset != 'all' && format('["{0}"]', inputs.dataset) || '["guitarset","aam"]') }}
+    env:
+      BENCH_DATASET: ${{ matrix.dataset }}
+      BENCH_LIMIT: ${{ inputs.limit }}
+      BENCH_SEED: ${{ inputs.seed }}
+      BENCH_MIN_MAJMIN: ${{ inputs.min_majmin || vars.BENCH_MIN_MAJMIN }}
+      BENCH_OUT: bench-results
+      # Per-song analyser features, printed to the log by the last step (see docs/BENCHMARK.md).
+      BENCH_DUMP_FEATURES: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install ffmpeg (if missing)
+        run: |
+          if ! command -v ffmpeg >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq --no-install-recommends ffmpeg
+          fi
+          ffmpeg -hide_banner -version | head -n 1
+
+      - run: npm ci
+
+      - name: Resolve dataset cache key (Zenodo record + file list)
+        id: plan
+        run: node scripts/benchmark/run.mjs --plan
+
+      - name: Restore dataset cache
+        id: cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ steps.plan.outputs.cache-path }}
+          key: ${{ steps.plan.outputs.cache-key }}
+          restore-keys: ${{ steps.plan.outputs.restore-prefix }}
+
+      - name: Run benchmark
+        run: node scripts/benchmark/run.mjs
+
+      # Save even when the benchmark failed: everything in the cache was verified (md5 / CRC-32)
+      # before it was written, and a re-run should not download it again.
+      - name: Save dataset cache
+        if: always() && steps.plan.outputs.cache-key != '' && steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ steps.plan.outputs.cache-path }}
+          key: ${{ steps.plan.outputs.cache-key }}
+
+      - name: Upload report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: chord-benchmark-${{ matrix.dataset }}
+          path: bench-results/
+          if-no-files-found: warn
+          retention-days: 30
+
+      # Last step on purpose: the gzip+base64 feature dump goes into the job log, which can be read
+      # with `gh api .../actions/jobs/<id>/logs` where artifacts can't be downloaded. Decode with
+      # node scripts/benchmark/extract-features.mjs <log> <out.json>.
+      - name: Print feature dump
+        if: always() && env.BENCH_DUMP_FEATURES == '1'
+        run: node scripts/benchmark/print-features.mjs "$BENCH_DATASET" || true

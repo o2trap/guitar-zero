@@ -11,12 +11,15 @@ export function PreviewStep({
   error,
   onQuickScan,
   onChangeVideo,
+  rescan = false,
 }: {
   title: string;
   duration: number;
   error?: string | null;
   onQuickScan: () => void;
   onChangeVideo: () => void;
+  /** Scanning a stored song again (chord-engine upgrade): explain what's kept; "Back" instead of "Change video". */
+  rescan?: boolean;
 }) {
   const nav = useMenuNav({
     count: 3,
@@ -34,6 +37,7 @@ export function PreviewStep({
           {error}
         </p>
       )}
+      {rescan && <p className="gz-tip">Rescanning with the improved chord engine. Your chord edits, title and best scores are kept.</p>}
       <p className="gz-yt-notice" role="note">
         <span className="gz-yt-notice__icon" aria-hidden="true">
           i
@@ -68,7 +72,7 @@ export function PreviewStep({
       </div>
       <div className="gz-row">
         <button type="button" className="gz-btn gz-btn--ghost" {...nav.itemProps(2)}>
-          Change video
+          {rescan ? 'Back' : 'Change video'}
         </button>
       </div>
     </div>

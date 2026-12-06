@@ -5,3 +5,12 @@ coverage
 .DS_Store
 .env*
 .vercel
+.claude/worktrees/
+
+# Local chord-eval material (never commit recordings or annotations)
+eval-local/
+*.lab
+
+# Chord benchmark reports (scripts/benchmark/run.mjs; datasets are cached outside the repo in ~/.cache/guitar-zero-bench)
+bench-results/
+bench-cache/

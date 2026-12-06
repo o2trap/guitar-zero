@@ -10,6 +10,9 @@ import { Countdown, JudgementPop, type Pop } from './Overlays';
 import { PauseMenu } from './PauseMenu';
 import type { PlayResult } from './PlayScreen';
 import { PracticeBar } from './PracticeBar';
+import { MicInputSource, TapInput, type MicStrum } from './input';
+import type { MicHandle } from './micBridge';
+import { MicChip } from './MicChip';
 import { formatRate } from './rates';
 import { BufferTransport, type Transport } from './transport';
 import { Dialog } from '../../ui/Dialog';
@@ -25,13 +28,19 @@ export function PlaySession({
   song,
   difficulty,
   media,
+  mic = null,
   onFinish,
   onQuit,
   onRestart,
+  onFixChords,
 }: {
   song: SongRecord;
   difficulty: Difficulty;
   media: PlayMedia;
+  /** Pause menu "Fix chords": open the chord editor at this song time. */
+  onFixChords?: (songTime: number) => void;
+  /** Mic mode: a running microphone (owned by the caller). Null = tap mode. */
+  mic?: MicHandle | null;
   onFinish: (r: PlayResult) => void;
   onQuit: () => void;
   onRestart: () => void;
@@ -43,6 +52,8 @@ export function PlaySession({
   const videoRef = useRef<HTMLDivElement>(null);
   const isVideo = media.kind === 'youtube';
   const engineRef = useRef<PlayEngine | null>(null);
+  const tapRef = useRef<TapInput | null>(null);
+  const [heard, setHeard] = useState<{ s: MicStrum; counted: boolean; id: number } | null>(null);
   const [state, setState] = useState<EngineState>('countin');
   const [hud, setHud] = useState<HudState>(EMPTY_HUD);
   const [pop, setPop] = useState<Pop | null>(null);
@@ -76,6 +87,7 @@ export function PlaySession({
     let engine: PlayEngine | null = null;
     let canvas: HTMLCanvasElement | null = null;
     let transport: Transport | null = null;
+    const stopInputs: (() => void)[] = [];
     const videoHost = videoRef.current;
 
     const makeTransport = async (): Promise<Transport> => {
@@ -127,9 +139,31 @@ export function PlaySession({
             onJudgement: (j, c) => setPop({ j, strum: c.strum, change: c.change, id: ++popId }),
             onCountdown: setCount,
             onPractice: setPractice,
-            onFinish: (summary, isPractice) => live.current.onFinish({ summary, practice: isPractice }),
+            onFinish: (summary, isPractice) => live.current.onFinish({ summary, practice: isPractice, input: mic ? 'mic' : 'tap' }),
           },
         });
+        // Input: keys / gamepad / STRUM button always (in mic mode they're a fallback and count as tap:
+        // timing only, chordOk undefined); plus the mic in mic mode.
+        const tap = new TapInput({ clock: engine.inputClock, blocked: () => !!playerErrorRef.current });
+        engine.attachInput(tap);
+        tap.start();
+        tapRef.current = tap;
+        stopInputs.push(() => tap.stop());
+        if (mic) {
+          let heardId = 0;
+          const src = new MicInputSource({
+            mic,
+            clock: engine.inputClock,
+            level: levelFor(song.chart, difficulty),
+            goodWindow: engine.goodWindow,
+            transportCtx: t.clockContext ?? null,
+            sensitivity: s.micSensitivity,
+            onHeard: (st, counted) => setHeard({ s: st, counted, id: ++heardId }),
+          });
+          engine.attachInput(src);
+          src.start();
+          stopInputs.push(() => src.stop());
+        }
         setWebgl(engine.webgl);
         setPractice(engine.practiceState());
         setLoading(false);
@@ -142,19 +176,21 @@ export function PlaySession({
     );
     return () => {
       cancelled = true;
+      stopInputs.forEach((f) => f());
+      tapRef.current = null;
       if (engine) engine.dispose(); // disposes the transport too
       else transport?.dispose();
       engineRef.current = null;
       canvas?.remove();
       videoHost?.replaceChildren();
     };
-  }, [media, song, difficulty]);
+  }, [media, song, difficulty, mic]);
 
   const pause = useCallback(() => engineRef.current?.pause(), []);
   const resume = useCallback(() => engineRef.current?.resume(), []);
   const setSpeed = useCallback((v: number) => engineRef.current?.setSpeed(v), []);
 
-  // Keyboard + gamepad input.
+  // Keyboard + gamepad controls (strumming itself is TapInput's, see input.ts).
   useEffect(() => {
     const running = () => {
       const s = engineRef.current?.currentState;
@@ -164,12 +200,8 @@ export function PlaySession({
       const eng = engineRef.current;
       if (playerErrorRef.current) return; // the error dialog owns the keys
       if (!eng || e.ctrlKey || e.metaKey || e.altKey) return;
-      if (e.key === ' ' || e.key === 'Enter' || e.code === 'Space') {
-        if (!running()) return;
-        e.preventDefault();
-        if (!e.repeat) eng.strum(e.timeStamp);
-        return;
-      }
+      if (e.key === ' ' || e.key === 'Enter' || e.code === 'Space') return; // TapInput
+
       if (e.key === 'Escape' || e.key === 'p' || e.key === 'P') {
         if (running() || eng.currentState === 'resuming' || eng.currentState === 'waiting') {
           e.preventDefault();
@@ -204,8 +236,7 @@ export function PlaySession({
     const unsubPad = subscribePad((i) => {
       const eng = engineRef.current;
       if (!eng || playerErrorRef.current) return;
-      if (i === 'confirm' && running()) eng.strum();
-      else if (i === 'start') {
+      if (i === 'start') {
         if (eng.currentState === 'paused') eng.resume();
         else eng.pause();
       } else if (i === 'special') eng.activateZero();
@@ -252,6 +283,7 @@ export function PlaySession({
       )}
       <Hud hud={hud} colorBlind={settings.colorBlind} onZero={() => engineRef.current?.activateZero()} />
       <div className="gz-play__top">
+        {mic && <MicChip mic={mic} heard={heard} />}
         <span className="gz-play__level">{DIFFICULTY_LABELS[difficulty]}</span>
         <button type="button" className={`gz-chip ${showPractice ? 'is-on' : ''}`} tabIndex={-1} onClick={() => setShowPractice((v) => !v)} aria-expanded={showPractice}>
           Practice{practice.speed < 1 ? ` ${formatRate(practice.speed)}` : ''}
@@ -276,15 +308,16 @@ export function PlaySession({
       {state === 'waiting' && <WaitingOverlay onPause={pause} />}
       <button
         type="button"
-        className="gz-strum"
+        className={`gz-strum ${mic ? 'gz-strum--fallback' : ''}`}
         tabIndex={-1}
-        aria-label="Strum"
+        aria-label={mic ? 'Strum (tap fallback, timing only)' : 'Strum'}
         onPointerDown={(e) => {
           e.preventDefault();
-          engineRef.current?.strum(e.timeStamp);
+          tapRef.current?.pointer(e.timeStamp);
         }}
       >
         <span>STRUM</span>
+        {mic && <small>tap</small>}
       </button>
       {playerError && (
         <Dialog title="YouTube stopped playing" onClose={onQuit} actions={[{ label: 'Quit to song select', onSelect: onQuit }]}>
@@ -301,6 +334,7 @@ export function PlaySession({
           onQuit={onQuit}
           onSpeed={setSpeed}
           onToggleLoop={() => engineRef.current?.toggleLoop()}
+          onFixChords={onFixChords ? () => onFixChords(Math.max(0, engineRef.current?.position ?? 0)) : undefined}
         />
       )}
     </div>

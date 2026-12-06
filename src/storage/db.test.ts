@@ -14,15 +14,20 @@ vi.mock('../analysis/difficulty', () => ({
   buildAllLevels: vi.fn(() => ({ beginner: level('beginner'), advanced: level('advanced'), pro: level('pro') })),
 }));
 import {
+  ACHIEVEMENT_LABELS,
   closeDB,
+  completeTutorial,
   countSongs,
   deleteAllSongs,
   deleteSong,
   getSong,
   isQuotaError,
   listSongs,
+  loadProgress,
   loadSettings,
+  migrateStoredSettings,
   putSong,
+  sanitizeProgress,
   sanitizeSettings,
   saveBest,
   saveSettings,
@@ -140,6 +145,46 @@ describe('settings', () => {
     expect(s.difficulty).toBe(DEFAULT_SETTINGS.difficulty);
     expect(s.reducedMotion).toBe(false);
     expect(sanitizeSettings({ difficulty: 'medium' as never }).difficulty).toBe('advanced');
+  });
+
+  it('migrates stage 1–2 settings: stage 3 input fields get defaults', async () => {
+    const old = { reducedMotion: true, colorBlind: false, effectsVolume: 0.5, musicVolume: 0.8, latencyOffsetMs: 30, difficulty: 'hard', highwayTheme: 'neon' };
+    const s = migrateStoredSettings(old);
+    expect(s).toMatchObject({ reducedMotion: true, latencyOffsetMs: 30, difficulty: 'pro', inputMode: 'tap', micSensitivity: DEFAULT_SETTINGS.micSensitivity, headphonesConfirmed: false, calibrated: false });
+    expect(s.micDeviceId).toBeUndefined();
+    expect(migrateStoredSettings(null)).toEqual(DEFAULT_SETTINGS);
+    expect(migrateStoredSettings('junk')).toEqual(DEFAULT_SETTINGS);
+  });
+
+  it('keeps stage 3 values, drops bad ones, never restores the headphones confirmation', async () => {
+    await saveSettings({ ...DEFAULT_SETTINGS, inputMode: 'mic', micDeviceId: 'abc', micSensitivity: 0.8, headphonesConfirmed: true, calibrated: true });
+    await closeDB();
+    const s = await loadSettings();
+    expect(s).toMatchObject({ inputMode: 'mic', micDeviceId: 'abc', micSensitivity: 0.8, calibrated: true, headphonesConfirmed: false });
+    const bad = sanitizeSettings({ inputMode: 'kazoo' as never, micSensitivity: 7, micDeviceId: '' , calibrated: 'yes' as never });
+    expect(bad).toMatchObject({ inputMode: 'tap', micSensitivity: 1, calibrated: false });
+    expect('micDeviceId' in bad).toBe(false);
+  });
+});
+
+describe('progress', () => {
+  it('starts empty; completing the tutorial awards its achievement once', async () => {
+    expect(await loadProgress()).toEqual({ tutorialComplete: false, achievements: [] });
+    const first = await completeTutorial();
+    expect(first.newAchievement).toBe(true);
+    expect(first.progress).toEqual({ tutorialComplete: true, achievements: ['tutorial-complete'] });
+    expect(ACHIEVEMENT_LABELS['tutorial-complete']).toBe('Tutorial complete');
+    const again = await completeTutorial();
+    expect(again.newAchievement).toBe(false);
+    await closeDB();
+    expect((await loadProgress()).achievements).toEqual(['tutorial-complete']);
+    // Settings still load fine next to the progress record.
+    expect((await loadSettings()).micSensitivity).toBeGreaterThanOrEqual(0);
+  });
+
+  it('sanitizes stored progress', () => {
+    expect(sanitizeProgress({ tutorialComplete: 'yes', achievements: ['a', 3, 'a'] })).toEqual({ tutorialComplete: false, achievements: ['a'] });
+    expect(sanitizeProgress(undefined)).toEqual({ tutorialComplete: false, achievements: [] });
   });
 });
 

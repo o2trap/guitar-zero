@@ -2,13 +2,25 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ACCEPTED_TYPES } from '../audio/decode';
 import { sfx } from '../audio/sfx';
 import { deleteSong, listSongs } from '../storage/db';
+import { reanalysisQueue } from '../storage/reanalysisService';
 import { DIFFICULTIES, type Difficulty, type SongRecord } from '../types';
 import { Dialog } from '../ui/Dialog';
 import { ScreenShell } from '../ui/ScreenShell';
 import { prefersReducedMotion, useSettings } from '../ui/SettingsContext';
+import { subscribePad } from '../ui/gamepad';
 import { useMenuNav } from '../ui/useMenuNav';
 import { AddSongCard, AddYouTubeCard, SongCard } from './SongCard';
+import { cardUpgrade, oldChartLevels, type CardUpgrade } from './upgradeState';
+import { useReanalysis } from './useReanalysis';
+import { videoIdOfSong } from './youtube/ytMeta';
 import { yt } from './youtube/ytBridge';
+
+interface Toast {
+  text: string;
+  action?: { label: string; run: () => void };
+}
+
+const TOAST_MS = 7000;
 
 /** `accept` attribute value from decode.ts's ACCEPTED_TYPES (string or list). */
 const ACCEPT = ([] as string[]).concat(ACCEPTED_TYPES as unknown as string | string[]).join(',');
@@ -19,13 +31,28 @@ export function SongSelect({
   onPlay,
   onAnalyze,
   onAddYouTube,
+  onEditChords,
+  onPasteSheet,
+  onRepick,
+  onRescan,
+  toast: initialToast,
   onBack,
 }: {
   focusSongId?: string;
   notice?: string;
+  /** A short, non-blocking message (e.g. "Chords upgraded"). */
+  toast?: string;
+  /** Chart-only song with an outdated chart: re-pick the file (hash-checked) to re-analyse it. */
+  onRepick?: (song: SongRecord) => void;
+  /** YouTube song: scan the video again (result merged; chord edits kept). */
+  onRescan?: (song: SongRecord) => void;
   onPlay: (song: SongRecord, d: Difficulty) => void;
   onAnalyze: (file: File) => void;
   onAddYouTube: () => void;
+  /** Open the chord editor for a song (card button, E, gamepad Y). */
+  onEditChords: (song: SongRecord) => void;
+  /** Paste a chord sheet for a song (card button, P, gamepad X). */
+  onPasteSheet: (song: SongRecord) => void;
   onBack: () => void;
 }) {
   const { settings } = useSettings();
@@ -34,8 +61,10 @@ export function SongSelect({
   const [difficulty, setDifficulty] = useState<Difficulty>(settings.difficulty);
   const [removing, setRemoving] = useState<SongRecord | null>(null);
   const [message, setMessage] = useState<string | undefined>(notice);
+  const [toast, setToast] = useState<Toast | null>(initialToast ? { text: initialToast } : null);
   const fileRef = useRef<HTMLInputElement>(null);
   const trackRef = useRef<HTMLDivElement>(null);
+  const rq = useReanalysis();
 
   const load = useCallback(() => {
     listSongs()
@@ -46,6 +75,40 @@ export function SongSelect({
       });
   }, []);
   useEffect(load, [load]);
+
+  // Toasts fade by themselves.
+  useEffect(() => {
+    if (!toast) return;
+    const t = window.setTimeout(() => setToast(null), TOAST_MS);
+    return () => window.clearTimeout(t);
+  }, [toast]);
+
+  // Background chord upgrades: pick up new songs, refresh cards when one finishes.
+  const editRef = useRef(onEditChords);
+  editRef.current = onEditChords;
+  useEffect(() => {
+    const q = reanalysisQueue();
+    void q.refresh();
+    return q.onEvent((e) => {
+      if (e.type === 'upgraded') {
+        load();
+        if (e.outcome === 'auto-only' && q.getSnapshot().meta[e.id]?.reviewPending) {
+          setToast({
+            text: `New automatic chords for “${e.title}” — your edits are kept.`,
+            action: {
+              label: 'Review',
+              run: () => {
+                void q.dismissReview(e.id);
+                editRef.current(e.record);
+              },
+            },
+          });
+        } else if (e.outcome === 'replaced') setToast({ text: `Chords upgraded: “${e.title}”.` });
+      } else if (e.exhausted) {
+        setToast({ text: `Couldn't upgrade the chords of “${e.title}” — the old chords are kept.` });
+      }
+    });
+  }, [load]);
 
   const ytSupport = useMemo(() => {
     try {
@@ -96,18 +159,75 @@ export function SongSelect({
     el?.scrollIntoView({ inline: 'center', block: 'nearest', behavior: reduced ? 'auto' : 'smooth' });
   }, [nav.index, songs, reduced]);
 
-  // Delete key removes the focused song.
+  // The focused song jumps the background re-analysis queue.
+  const focusedId = songs && nav.index < songs.length ? songs[nav.index].id : null;
   useEffect(() => {
+    if (focusedId) reanalysisQueue().prioritize(focusedId);
+  }, [focusedId, rq.jobs]);
+
+  const upgrades = useMemo(() => {
+    const m = new Map<string, CardUpgrade>();
+    for (const s of songs ?? []) m.set(s.id, cardUpgrade(s, rq, { rescanSupported: ytSupport.supported && !!onRescan }));
+    return m;
+  }, [songs, rq, ytSupport.supported, onRescan]);
+
+  const upgradeAction = useCallback(
+    (s: SongRecord): (() => void) | undefined => {
+      const u = upgrades.get(s.id);
+      if (u?.kind === 'repick' && onRepick) return () => onRepick(s);
+      if (u?.kind === 'rescan' && onRescan) return () => onRescan(s);
+      if (u?.kind === 'review')
+        return () => {
+          void reanalysisQueue().dismissReview(s.id);
+          onEditChords(s);
+        };
+      return undefined;
+    },
+    [upgrades, onRepick, onRescan, onEditChords],
+  );
+
+  // Delete key removes the focused song; E edits its chords, P pastes a chord sheet (gamepad Y / X); R = upgrade action.
+  useEffect(() => {
+    const focused = () => (songs && !removing && !message && nav.index < songs.length ? songs[nav.index] : null);
     const onKey = (e: KeyboardEvent) => {
-      if (removing || message || !songs) return;
-      if ((e.key === 'Delete' || e.key === 'x' || e.key === 'X') && nav.index < songs.length) {
+      const s = focused();
+      if (!s || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.key === 'Delete' || e.key === 'x' || e.key === 'X') {
         e.preventDefault();
-        setRemoving(songs[nav.index]);
+        setRemoving(s);
+      } else if (e.key === 'e' || e.key === 'E') {
+        e.preventDefault();
+        sfx.play('select');
+        onEditChords(s);
+      } else if (e.key === 'p' || e.key === 'P') {
+        e.preventDefault();
+        sfx.play('select');
+        onPasteSheet(s);
+      } else if (e.key === 'r' || e.key === 'R') {
+        const act = upgradeAction(s);
+        if (!act) return;
+        e.preventDefault();
+        sfx.play('select');
+        act();
       }
     };
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [songs, nav.index, removing, message]);
+    const unsub = subscribePad((i) => {
+      const s = focused();
+      if (!s) return;
+      if (i === 'special') {
+        sfx.play('select');
+        onEditChords(s);
+      } else if (i === 'alt') {
+        sfx.play('select');
+        onPasteSheet(s);
+      }
+    });
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      unsub();
+    };
+  }, [songs, nav.index, removing, message, onEditChords, onPasteSheet, upgradeAction]);
 
   const confirmRemove = async () => {
     const s = removing;
@@ -125,7 +245,7 @@ export function SongSelect({
   };
 
   return (
-    <ScreenShell title="Choose a song" onBack={onBack} hint="←→ song · ↑↓ level · Enter play · Del remove · Esc back" className="gz-select">
+    <ScreenShell title="Choose a song" onBack={onBack} hint="←→ song · ↑↓ level · Enter play · E edit chords · P paste sheet · R upgrade · Del remove · Esc back" className="gz-select">
       <div className="gz-select__body" onDragOver={(e) => e.preventDefault()} onDrop={onDrop}>
         {error && <p className="gz-warn">{error}</p>}
         <div className="gz-carousel" ref={trackRef} role="listbox" aria-label="Songs" aria-orientation="horizontal">
@@ -141,6 +261,12 @@ export function SongSelect({
                   difficulty={difficulty}
                   navProps={nav.itemProps(i)}
                   onRemove={() => setRemoving(s)}
+                  onEditChords={() => onEditChords(s)}
+                  onPasteSheet={() => onPasteSheet(s)}
+                  upgrade={upgrades.get(s.id) ?? null}
+                  oldChart={oldChartLevels(s, rq)}
+                  onUpgradeAction={upgradeAction(s)}
+                  onRescan={s.source === 'youtube' && ytSupport.supported && onRescan && videoIdOfSong(s) ? () => onRescan(s) : undefined}
                   onPickLevel={(d) => {
                     if (d === difficulty && nav.index === i) onPlay(s, d);
                     else {
@@ -176,6 +302,28 @@ export function SongSelect({
           }}
         />
       </div>
+      {toast && (
+        <div className="gz-toast" role="status" aria-live="polite">
+          <span>{toast.text}</span>
+          {toast.action && (
+            <button
+              type="button"
+              className="gz-btn"
+              tabIndex={-1}
+              onClick={() => {
+                const a = toast.action;
+                setToast(null);
+                a?.run();
+              }}
+            >
+              {toast.action.label}
+            </button>
+          )}
+          <button type="button" className="gz-toast__close" tabIndex={-1} aria-label="Dismiss" onClick={() => setToast(null)}>
+            ✕
+          </button>
+        </div>
+      )}
       {removing && (
         <Dialog
           title={`Remove “${removing.title}”?`}
