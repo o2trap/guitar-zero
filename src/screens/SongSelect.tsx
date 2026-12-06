@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ACCEPTED_TYPES } from '../audio/decode';
 import { sfx } from '../audio/sfx';
 import { deleteSong, listSongs } from '../storage/db';
@@ -7,7 +7,8 @@ import { Dialog } from '../ui/Dialog';
 import { ScreenShell } from '../ui/ScreenShell';
 import { prefersReducedMotion, useSettings } from '../ui/SettingsContext';
 import { useMenuNav } from '../ui/useMenuNav';
-import { AddSongCard, SongCard } from './SongCard';
+import { AddSongCard, AddYouTubeCard, SongCard } from './SongCard';
+import { yt } from './youtube/ytBridge';
 
 /** `accept` attribute value from decode.ts's ACCEPTED_TYPES (string or list). */
 const ACCEPT = ([] as string[]).concat(ACCEPTED_TYPES as unknown as string | string[]).join(',');
@@ -17,12 +18,14 @@ export function SongSelect({
   notice,
   onPlay,
   onAnalyze,
+  onAddYouTube,
   onBack,
 }: {
   focusSongId?: string;
   notice?: string;
   onPlay: (song: SongRecord, d: Difficulty) => void;
   onAnalyze: (file: File) => void;
+  onAddYouTube: () => void;
   onBack: () => void;
 }) {
   const { settings } = useSettings();
@@ -44,7 +47,14 @@ export function SongSelect({
   }, []);
   useEffect(load, [load]);
 
-  const count = songs ? songs.length + 1 : 0;
+  const ytSupport = useMemo(() => {
+    try {
+      return yt().getTabCaptureSupport();
+    } catch {
+      return { supported: false, reason: undefined };
+    }
+  }, []);
+  const count = songs ? songs.length + 1 + (ytSupport.supported ? 1 : 0) : 0;
   const initialIndex = songs && focusSongId ? Math.max(0, songs.findIndex((s) => s.id === focusSongId)) : 0;
 
   const nav = useMenuNav({
@@ -56,6 +66,7 @@ export function SongSelect({
     onSelect: (i) => {
       if (!songs) return;
       if (i === songs.length) fileRef.current?.click();
+      else if (i === songs.length + 1) onAddYouTube();
       else onPlay(songs[i], difficulty);
     },
     onAdjust: (_i, d) => {
@@ -140,11 +151,17 @@ export function SongSelect({
                   }}
                 />
               ))}
-              <AddSongCard index={songs.length} navProps={nav.itemProps(songs.length)} />
+              <AddSongCard index={songs.length} navProps={nav.itemProps(songs.length)} youTubeHint={ytSupport.supported ? undefined : (ytSupport.reason ?? '')} />
+              {ytSupport.supported && <AddYouTubeCard index={songs.length + 1} navProps={nav.itemProps(songs.length + 1)} />}
             </>
           )}
         </div>
-        {songs?.length === 0 && <p className="gz-select__empty">Add an MP3, WAV or M4A from your device. It's analysed on your device and kept here — nothing is uploaded.</p>}
+        {songs?.length === 0 && (
+          <p className="gz-select__empty">
+            Add an MP3, WAV or M4A from your device{ytSupport.supported ? ', or scan a YouTube video playing in this tab' : ''}. It's analysed on your device and
+            kept here — nothing is uploaded.
+          </p>
+        )}
         <input
           ref={fileRef}
           className="gz-visually-hidden"

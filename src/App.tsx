@@ -8,6 +8,7 @@ import { ResultsScreen } from './screens/ResultsScreen';
 import { SettingsScreen } from './screens/SettingsScreen';
 import { SongSelect } from './screens/SongSelect';
 import { TitleScreen } from './screens/TitleScreen';
+import { YouTubeAddScreen } from './screens/youtube/YouTubeAddScreen';
 import { getSong, loadSettings, saveBest, saveSettings } from './storage/db';
 import { DEFAULT_SETTINGS, type Difficulty, type ScoreSummary, type Settings, type SongRecord } from './types';
 import { BeatBackground } from './ui/BeatBackground';
@@ -22,6 +23,7 @@ export type Screen =
   | { id: 'about' }
   | { id: 'songSelect'; focusSongId?: string; notice?: string }
   | { id: 'analyze'; file: File }
+  | { id: 'youtube' }
   | { id: 'play'; song: SongRecord; difficulty: Difficulty; run: number }
   | { id: 'results'; song: SongRecord; difficulty: Difficulty; summary: ScoreSummary; newBest: boolean; practice: boolean };
 
@@ -114,12 +116,16 @@ export function App() {
           notice={screen.notice}
           onPlay={play}
           onAnalyze={(file) => go({ id: 'analyze', file })}
+          onAddYouTube={() => go({ id: 'youtube' })}
           onBack={toMenu}
         />
       );
       break;
     case 'analyze':
       content = <AnalyzeScreen file={screen.file} onDone={(r) => toSongs(r.songId, r.notice)} onCancel={() => toSongs()} />;
+      break;
+    case 'youtube':
+      content = <YouTubeAddScreen onDone={(songId, notice) => toSongs(songId, notice)} onCancel={() => toSongs()} />;
       break;
     case 'play': {
       const { song, difficulty } = screen;

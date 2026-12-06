@@ -49,9 +49,10 @@ Audio used in tests is synthesised at test time (oscillators, generated chords a
 
 | Service | Used for | Terms |
 |---|---|---|
-| YouTube IFrame Player API (Google) | Stage 2: embedding a YouTube video the user chooses | Loaded from Google at runtime, not bundled. [YouTube API ToS](https://developers.google.com/youtube/terms/api-services-terms-of-service), [Google Privacy Policy](https://policies.google.com/privacy) |
+| YouTube IFrame Player API (Google) | Stage 2: embedding a YouTube video the user chooses (preview, quick scan, play mode) | A service, not bundled: the API script is loaded from `www.youtube.com` at runtime and the player from `www.youtube-nocookie.com`. [YouTube API ToS](https://developers.google.com/youtube/terms/api-services-terms-of-service), [Google Terms](https://policies.google.com/terms), [Google Privacy Policy](https://policies.google.com/privacy) |
+| YouTube video thumbnails (`i.ytimg.com`) | Song-card artwork for YouTube songs | Shown as a plain `<img>` loaded from Google's servers; not fetched, copied or stored by Guitar Zero. Thumbnails belong to their owners. |
 
-Guitar Zero never downloads or fetches YouTube audio.
+Guitar Zero never downloads or fetches YouTube audio or video. The quick scan analyses the audio of the user's own tab, captured with `getDisplayMedia` after the user explicitly shares it; only the resulting chord chart is stored.
 
 ## Planned (not yet included)
 

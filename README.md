@@ -1,6 +1,6 @@
 # Guitar Zero
 
-A free, open-source guitar-learning rhythm game that runs entirely in your browser. Load a song, Guitar Zero works out the chords and the beat on your device, and you play along on a 3D note highway.
+A free, open-source guitar-learning rhythm game that runs entirely in your browser. Load a song (an audio file, or a YouTube video playing in the page), Guitar Zero works out the chords and the beat on your device, and you play along on a 3D note highway.
 
 - **Free and open source** under [AGPL-3.0-or-later](LICENSE).
 - **No backend.** A static site; all audio analysis happens client-side.
@@ -11,7 +11,7 @@ A free, open-source guitar-learning rhythm game that runs entirely in your brows
 | Stage | What you get | Status |
 |---|---|---|
 | 1 | File upload → chord chart → 3D highway, plus title, menu and results screens | **In progress** |
-| 2 | YouTube embed + tab-capture "quick scan" at 2x speed | Planned |
+| 2 | YouTube embed + tab-capture "quick scan" at 2x speed | **In progress** |
 | 3 | Microphone scoring + calibration tutorial | Planned |
 | 4 | Full scan with stem separation (Demucs `htdemucs_6s` via ONNX Runtime Web) + synced muted video | Planned |
 | 5 | Progression, achievements, Zero Mode, themes | Planned |
@@ -23,6 +23,12 @@ Details and checklists: [docs/ROADMAP.md](docs/ROADMAP.md).
 | Title | Song select | Play |
 |---|---|---|
 | ![Title screen](docs/screenshots/title.png) | ![Song select](docs/screenshots/song-select.png) | ![Play screen](docs/screenshots/play.png) |
+
+| Add from YouTube | Share-prompt guide | Quick scan (2x) | Playing with the video |
+|---|---|---|---|
+| ![YouTube preview and scan mode](docs/screenshots/youtube-add.png) | ![Share-prompt guide](docs/screenshots/youtube-share-guide.png) | ![Quick scan in progress](docs/screenshots/youtube-scan.png) | ![Play mode with the YouTube video](docs/screenshots/play-youtube.png) |
+
+(The YouTube screenshots use a dev-only mock player, not real YouTube; see [Developing the YouTube screens](#developing-the-youtube-screens).)
 
 ## Levels and scoring
 
@@ -38,6 +44,33 @@ Scoring has two tracks:
 - **Strumming:** each strum is Perfect (100) / Good (50) / Miss on timing.
 - **Chord changes:** a change is clean when it's on time *and* the right chord (+150 / +75 bonus). Until mic scoring (stage 3) chords are not checked, only timing.
 - Overall accuracy = 60% strumming + 40% changes → grade S/A/B/C and 1–5 stars. Combo multiplier x2/x4/x8 at 10/25/50.
+
+## YouTube quick scan (stage 2)
+
+Add a song from YouTube without downloading anything: Guitar Zero plays the video in its own page and listens to **this tab** while it plays.
+
+1. **Song select → Add from YouTube** (only shown in desktop Chrome / Edge; elsewhere the Add-song card explains why). Paste a link: `youtube.com/watch?v=…`, `youtu.be/…`, Shorts, embed and `music.youtube.com` links all work.
+2. Check the video in the embedded player, read the notice and pick **Quick scan (2x)**. (**Full scan (1x)**, which separates the guitar out first, arrives in stage 4.)
+3. Before Chrome's share prompt opens, a short guide shows what to pick:
+   1. Pick **This tab** (Guitar Zero)
+   2. Turn on **Also share tab audio**
+   3. Click **Share** (newer Chrome versions say **Allow**)
+
+   If something goes wrong you get specific help: the prompt was cancelled or blocked, the tab was shared without its audio, or a window / the whole screen was picked instead of this tab.
+4. The video plays at **2x** while the scan listens (Chrome 109+ mutes the tab locally while it's shared; older versions let you hear the 2x audio, and the guide warns you). Status chips show **Capturing / Paused for ad / Buffering / Analysing**, with song coverage and an ETA of about half the song's length. Ads, buffering and pauses are skipped; every chord and beat is mapped back to **song time** from the player's own clock, never wall-clock time. **Cancel**, or Chrome's **Stop sharing** bar, stops the scan and puts the player back.
+5. The chart (chords, beats and all three levels) is saved on your device as `yt:<video id>`. No audio is stored. Adding the same video again just jumps to it in your library.
+
+**Playing a YouTube song:** the video plays at 1x with its **original audio** from the embed (separated stems come in stage 4), shown as a screen above the highway's horizon (a band across the top on narrow portrait screens). The game clock follows the video. The count-in holds the video at 0:00, then starts it. If an ad or buffering stops the video, the game freezes and shows **Waiting for YouTube…**, then counts back in once the video plays again. Practice speed uses YouTube's own speeds between 50% and 100% (usually 50 / 75 / 100%), keeps the pitch, and the HUD shows the speed that's really playing. Section loops seek the video, and the pause menu pauses it. If YouTube reports an error mid-song (video removed, embedding turned off), a dialog explains it and offers Quit.
+
+**Timing accuracy:** the delay between the player and the captured audio is only estimated (about 0.1 s of real time, which is 0.2 s of song time at 2x). If a scanned chart feels consistently early or late, correct it with **Settings → latency offset**.
+
+**Why the video sits where it does:** YouTube requires embedded players to be at least 200×200 px, so the video can't shrink to a tiny corner. On wide screens it's a screen above the highway's horizon (at least 356×200); on narrow portrait screens it's a band across the top with the game below it.
+
+**Needs:** desktop Chrome, Edge or another Chromium browser (Opera, Brave). Firefox, Safari, iOS and Android can't share a tab's audio with the page, so there you can still upload audio files. Embedded videos must allow embedding; private or embed-blocked videos can't be scanned.
+
+### Developing the YouTube screens
+
+Headless browsers can't run the real share prompt or reach YouTube. In `npm run dev`, add `?mock-youtube` to the URL to swap in a fake player, capture and scan (`src/screens/youtube/devMock.ts`). Options: `?mock-youtube=unsupported|denied|no-audio|wrong-surface|stop-share|no-suppress|embed-blocked`, `&mock-error=12` (player error 12 s into play mode), `&mock-fast=8` (faster scan), `&mock-hold=0.4` (freeze progress at 40%), `&mock-ad=20` (fake ad at 0:20 in play mode). The mock only loads behind `import.meta.env.DEV`, so production builds don't include it.
 
 ## Getting started
 
@@ -63,11 +96,14 @@ React screens (title, menu, analysis, play, results)
    │     RhythmExtractor2013      → BPM + beat grid
    │
    ├─ Three.js highway (WebGL)    → chords scroll towards the strike line
-   ├─ Web Audio clock             → single source of truth for timing
+   ├─ Transport (song clock)      → Web Audio clock for files,
+   │                                YouTube player + VideoClock for videos
+   ├─ YouTube IFrame embed + tab capture (getDisplayMedia, this tab only)
+   │     AudioWorklet recorder → gate (ads/buffering) → time map → same Essentia worker
    └─ IndexedDB (idb)             → songs, charts, best scores, settings
 ```
 
-- **All times are song time**: seconds from the start of the original recording, derived from the `AudioContext` clock and playback rate, never wall-clock time. See `src/types.ts`.
+- **All times are song time**: seconds from the start of the original recording, never wall-clock time. File songs take it from the `AudioContext` clock and playback rate; YouTube songs from the player's `getCurrentTime()`, smoothed by `VideoClock`. The play engine reads it through a small `Transport` interface (`src/screens/play/transport.ts`). See `src/types.ts`.
 - Analysis runs off the main thread so the UI stays responsive.
 - Sound effects are synthesised with Web Audio. No audio samples ship with the app.
 - No cross-origin isolation: we do not send COOP/COEP headers, because they would break the YouTube iframe embed. So multithreaded ONNX Runtime WASM (which needs `crossOriginIsolated`) is not used; stage 4 will use WebGPU or single-threaded WASM.
@@ -87,9 +123,11 @@ The YouTube embed (stage 2) is a third-party service run by Google. When you use
 
 YouTube's terms may restrict capturing or separating audio from videos. Guitar Zero never downloads or fetches YouTube audio; tab capture only analyses what your own browser is already playing, with your explicit permission. **You are responsible for the content you choose to analyse.**
 
+In the app, the add-from-YouTube screen says: *"YouTube is a third-party service; Google's terms and privacy policy apply. Guitar Zero never downloads YouTube audio — it listens to this tab while the video plays."* The player comes from the official IFrame Player API (loaded from `youtube.com`, embedded from `youtube-nocookie.com`). Song cards show the video's thumbnail as a plain image from `i.ytimg.com`; Guitar Zero doesn't fetch or store it.
+
 ## Privacy
 
-Nothing leaves your device. No accounts, no analytics, no server-side processing. Songs, charts and scores are stored in your browser's IndexedDB; clear site data to remove them. The YouTube embed, if you use it, is loaded from Google and is subject to Google's privacy policy.
+Nothing leaves your device. No accounts, no analytics, no server-side processing. Songs, charts and scores are stored in your browser's IndexedDB; clear site data to remove them. The YouTube embed and video thumbnails, if you use YouTube songs, are loaded from Google and are subject to Google's privacy policy. Captured tab audio is analysed in memory and thrown away; only the chart is kept.
 
 ## Your songs stay on your device
 

@@ -1,7 +1,7 @@
 import { AdjustRow } from '../../ui/AdjustRow';
 import { useMenuNav } from '../../ui/useMenuNav';
 import type { PracticeState } from './engine';
-import { stepSpeed } from './timing';
+import { formatRate, stepRate } from './rates';
 
 /** Resume / Restart / Speed / Loop / Quit. Escape or B resumes. */
 export function PauseMenu({
@@ -27,7 +27,7 @@ export function PauseMenu({
     isDisabled: (i) => i === 3 && !hasLoop,
     onSelect: (i) => [onResume, onRestart, () => undefined, onToggleLoop, onQuit][i](),
     onAdjust: (i, d) => {
-      if (i === 2) onSpeed(stepSpeed(practice.speed, d));
+      if (i === 2) onSpeed(stepRate(practice.speed, d, practice.rates));
       if (i === 3) onToggleLoop();
     },
     onBack: onResume,
@@ -44,7 +44,7 @@ export function PauseMenu({
           <button className="gz-item" {...nav.itemProps(1)}>
             <span className="gz-item__label">Restart</span>
           </button>
-          <AdjustRow label="Speed" valueText={`${Math.round(practice.speed * 100)}%`} navProps={nav.itemProps(2)} onAdjust={(d) => onSpeed(stepSpeed(practice.speed, d))} />
+          <AdjustRow label="Speed" valueText={formatRate(practice.speed)} navProps={nav.itemProps(2)} onAdjust={(d) => onSpeed(stepRate(practice.speed, d, practice.rates))} />
           <button className="gz-item" {...nav.itemProps(3)}>
             <span className="gz-item__label">Section loop: {hasLoop ? (practice.loop.on ? 'On' : 'Off') : 'set A/B while playing'}</span>
           </button>

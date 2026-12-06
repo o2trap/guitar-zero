@@ -12,6 +12,7 @@ const CREDITS: [string, string][] = [
   ['Orbitron typeface — Matt McInerney', 'SIL OFL 1.1'],
   ['Exo 2 typeface — Natanael Gama', 'SIL OFL 1.1'],
   ['Sound effects — synthesised live in your browser', 'Original'],
+  ['YouTube embed — Google service, loaded only for YouTube songs', 'Google ToS'],
   ['Logo & art — Guitar Zero contributors', 'AGPL-3.0'],
 ];
 

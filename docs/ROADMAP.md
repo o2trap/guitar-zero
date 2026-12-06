@@ -1,6 +1,6 @@
 # Roadmap
 
-Each stage ships as a working, deployable app. Stage 1 is done; stage 2 is next.
+Each stage ships as a working, deployable app. Stage 1 is done; stage 2 is in progress.
 
 ## Stage 1: File upload → chord chart → 3D highway (done)
 
@@ -21,8 +21,14 @@ Each stage ships as a working, deployable app. Stage 1 is done; stage 2 is next.
 - [ ] Embed a user-chosen YouTube video via the IFrame Player API
 - [ ] Tab capture (`getDisplayMedia` with `preferCurrentTab`, `suppressLocalAudioPlayback`) on Chromium desktop
 - [ ] Quick scan at 2x playback, mapped back to song time
-- [ ] Clear third-party / ToS notice in the UI
-- [ ] Graceful "not supported" path on non-Chromium browsers
+- [x] Clear third-party / ToS notice in the UI
+- [x] Graceful "not supported" path on non-Chromium browsers
+- [x] Add-from-YouTube flow: paste link → preview + scan mode → share-prompt guide (with retry help) → scan screen (status chips, coverage, ETA, cancel)
+- [x] YouTube songs in the library: thumbnail + badge, no stored audio (never asks to re-pick a file), delete and best scores as usual
+- [x] Play mode with the video: original audio from the embed, game clock from `VideoClock` via a `Transport` abstraction, count-in with the video held at 0:00
+- [x] Ads / buffering during play freeze the game ("Waiting for YouTube…") and count back in
+- [x] Practice speed snapped to YouTube's rates (pitch kept), section loop by seeking, pause menu pauses the video
+- [ ] Verified end to end in desktop Chrome with a real video (headless tests use a dev-only mock)
 
 ## Stage 3: Mic scoring + calibration
 

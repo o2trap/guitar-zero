@@ -1,8 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { decodeFile } from '../../audio/decode';
 import type { Difficulty, ScoreSummary, SongRecord } from '../../types';
 import { ScreenShell } from '../../ui/ScreenShell';
-import { PlaySession } from './PlaySession';
+import { videoIdOfSong } from '../youtube/ytMeta';
+import { PlaySession, type PlayMedia } from './PlaySession';
 import { RelinkPrompt } from './RelinkPrompt';
 
 export interface PlayResult {
@@ -10,7 +11,11 @@ export interface PlayResult {
   practice: boolean;
 }
 
-/** Loads the song's audio (from IndexedDB, or by re-picking the file) then runs a session. */
+/**
+ * Loads the song's audio (from IndexedDB, or by re-picking the file) then runs
+ * a session. YouTube songs have no stored audio: they play the embed's own
+ * sound, so they skip decoding and never show the re-pick prompt.
+ */
 export function PlayScreen({
   song,
   difficulty,
@@ -27,9 +32,14 @@ export function PlayScreen({
   const [audio, setAudio] = useState<Blob | undefined>(song.audio);
   const [buffer, setBuffer] = useState<AudioBuffer | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const videoId = videoIdOfSong(song);
+  const media = useMemo<PlayMedia | null>(() => {
+    if (videoId) return { kind: 'youtube', videoId };
+    return buffer ? { kind: 'buffer', buffer } : null;
+  }, [videoId, buffer]);
 
   useEffect(() => {
-    if (!audio) return;
+    if (!audio || videoId) return;
     let cancelled = false;
     decodeFile(audio).then(
       (b) => !cancelled && setBuffer(b),
@@ -38,8 +48,11 @@ export function PlayScreen({
     return () => {
       cancelled = true;
     };
-  }, [audio]);
+  }, [audio, videoId]);
 
+  if (media?.kind === 'youtube') {
+    return <PlaySession song={song} difficulty={difficulty} media={media} onFinish={onFinish} onQuit={onQuit} onRestart={onRestart} />;
+  }
   if (!audio) return <RelinkPrompt song={song} onLinked={setAudio} onCancel={onQuit} />;
   if (error) {
     return (
@@ -53,12 +66,12 @@ export function PlayScreen({
       </ScreenShell>
     );
   }
-  if (!buffer) {
+  if (!media) {
     return (
       <main className="gz-screen gz-loading" aria-busy="true">
         <p className="gz-heading gz-pulse">Tuning up…</p>
       </main>
     );
   }
-  return <PlaySession song={song} difficulty={difficulty} buffer={buffer} onFinish={onFinish} onQuit={onQuit} onRestart={onRestart} />;
+  return <PlaySession song={song} difficulty={difficulty} media={media} onFinish={onFinish} onQuit={onQuit} onRestart={onRestart} />;
 }
