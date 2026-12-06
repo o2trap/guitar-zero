@@ -1,0 +1,122 @@
+# Stem separation with the REAL model (Demucs htdemucs_6s ONNX, ~285 MB, cached).
+# Runs the browser path's pre/post-processing (src/stems/pipeline.ts, ortRunner.ts, backing.ts)
+# on onnxruntime-node over a synthetic song with a known guitar part, plus one segment through
+# onnxruntime-web's single-threaded WASM build (the browser fallback). See docs/STEMS.md.
+name: Stems smoke
+
+on:
+  push:
+    branches: ['claude/stage-4*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: stems-smoke-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  ORT_NODE_VERSION: 1.31.1
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      # Native ORT is only needed here (566 MB), so it is not a devDependency.
+      - name: Install onnxruntime-node (CI only)
+        run: npm i --no-save "onnxruntime-node@$ORT_NODE_VERSION"
+
+      - name: Unit tests (stems)
+        run: npx vitest run src/stems
+
+      - name: Bundling check (Worker chunk + ORT .wasm served from the app origin)
+        run: node scripts/stems/build-check.mjs "$RUNNER_TEMP/stems-build"
+
+      - name: Install ffmpeg (if missing)
+        run: |
+          if ! command -v ffmpeg >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq --no-install-recommends ffmpeg
+          fi
+          ffmpeg -hide_banner -version | head -n 1
+
+      - name: Ogg Opus muxer round trip (ffmpeg)
+        run: node scripts/stems/ogg-roundtrip.mjs "$RUNNER_TEMP/ogg"
+
+      - name: Model plan
+        id: plan
+        run: node scripts/stems/fetch-model.mjs --plan
+
+      - name: Restore model cache
+        id: cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ steps.plan.outputs.dir }}
+          key: ${{ steps.plan.outputs.key }}
+
+      - name: Download + verify model (size, sha256)
+        run: node scripts/stems/fetch-model.mjs "${{ steps.plan.outputs.dir }}"
+
+      - name: Save model cache
+        if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ steps.plan.outputs.dir }}
+          key: ${{ steps.plan.outputs.key }}
+
+      - name: Model I/O (names, shapes, sha256)
+        run: node scripts/stems/probe.mjs "${{ steps.plan.outputs.file }}"
+
+      - name: Separation smoke test
+        run: node scripts/stems/smoke.mjs "${{ steps.plan.outputs.file }}" --seconds 20 --wasm --out stems-smoke-out
+
+      - name: Compare with the demucs-onnx reference implementation
+        if: always() && hashFiles('stems-smoke-out/mix.wav') != ''
+        run: |
+          python3 -m pip install --quiet demucs-onnx==0.3.4 onnxruntime soundfile
+          python3 scripts/stems/reference_check.py "${{ steps.plan.outputs.file }}" stems-smoke-out 20
+
+      # The real browser path: Vite-bundled module Worker + onnxruntime-web in headless Chrome,
+      # served without COOP/COEP (as in production), single-threaded WASM.
+      - name: Browser smoke (Chrome, WASM)
+        if: always() && steps.plan.outputs.file != ''
+        timeout-minutes: 15
+        run: |
+          npm i --no-save puppeteer-core@25.19.0
+          node scripts/stems/browser-smoke.mjs "${{ steps.plan.outputs.file }}" --backend wasm --seconds 10
+
+      # WebGPU EP on SwiftShader (no GPU on the runner): checks that the graph loads and runs on the
+      # WebGPU backend and matches the WASM result. ~10 min per segment on SwiftShader, so one
+      # segment, informative only.
+      - name: Browser smoke (Chrome, WebGPU on SwiftShader, informative)
+        if: always() && steps.plan.outputs.file != ''
+        continue-on-error: true
+        timeout-minutes: 25
+        run: node scripts/stems/browser-smoke.mjs "${{ steps.plan.outputs.file }}" --backend webgpu --seconds 7 --compare --timeout 1400
+
+      - name: Upload audio + report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: stems-smoke
+          path: stems-smoke-out/
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Hugging Face metadata (informative)
+        if: always()
+        continue-on-error: true
+        run: node scripts/stems/hf-info.mjs kramp/htdemucs-6s-webgpu-onnx StemSplitio/htdemucs-6s-onnx | head -n 40

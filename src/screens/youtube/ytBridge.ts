@@ -8,7 +8,7 @@
  */
 import type { Chart } from '../../types';
 import { startTabCapture, type TabCapture } from '../../youtube/capture';
-import { runQuickScan, type ScanProgress } from '../../youtube/quickScan';
+import { runQuickScan, type QuickScanOptions, type ScanProgress } from '../../youtube/quickScan';
 import { getTabCaptureSupport } from '../../youtube/support';
 import { VideoClock } from '../../youtube/videoClock';
 import { parseVideoId } from '../../youtube/videoId';
@@ -19,6 +19,8 @@ export type Player = YtPlayer;
 export type Capture = TabCapture;
 export type { ScanProgress };
 export type ScanPhase = ScanProgress['phase'];
+/** What the full scan (stage 4) passes: `targetRate: 1` and a hook receiving the captured audio + time map. */
+export type ScanOptions = Pick<QuickScanOptions, 'targetRate' | 'onCaptured'>;
 
 export interface PlayerOptions {
   /** Show YouTube's own controls (preview) or not (scan / play, where we drive it). */
@@ -31,7 +33,8 @@ export interface YouTubeDeps {
   createPlayer(el: HTMLElement, videoId: string, opts: PlayerOptions): Promise<Player>;
   /** Must be called synchronously inside a click / key handler (user activation). */
   startTabCapture(): Promise<Capture>;
-  runQuickScan(player: Player, capture: Capture, onProgress: (p: ScanProgress) => void, signal?: AbortSignal): Promise<Chart>;
+  /** Quick scan (2x). With `options.targetRate: 1` it is the capture half of the full scan. */
+  runQuickScan(player: Player, capture: Capture, onProgress: (p: ScanProgress) => void, signal?: AbortSignal, options?: ScanOptions): Promise<Chart>;
   createVideoClock(player: Player): VideoClockLike;
 }
 

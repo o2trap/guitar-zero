@@ -5,11 +5,17 @@ import { AnalyzeScreen } from './screens/AnalyzeScreen';
 import { ChordEditor, type EditorStart } from './screens/editor/ChordEditor';
 import { SheetPasteScreen } from './screens/editor/SheetPasteScreen';
 import { MainMenu } from './screens/MainMenu';
+import { ProfileScreen } from './screens/profile/ProfileScreen';
+import { UnlockToast } from './screens/profile/UnlockToast';
+import { emitProgressEvent } from './progression/events';
+import type { RunOutcome } from './progression/progress';
+import { loadPlayerProgress, recordRun } from './progression/service';
 import { PlayScreen, type PlayResult } from './screens/play/PlayScreen';
 import { RelinkPrompt } from './screens/play/RelinkPrompt';
 import { ResultsScreen } from './screens/ResultsScreen';
 import { SettingsScreen } from './screens/SettingsScreen';
 import { SongSelect } from './screens/SongSelect';
+import { FullScanScreen } from './screens/stems/FullScanScreen';
 import { TitleScreen } from './screens/TitleScreen';
 import { demoSongRecord } from './screens/tutorial/demoSong';
 import type { StepId } from './screens/tutorial/steps';
@@ -30,10 +36,13 @@ export type Screen =
   | { id: 'menu' }
   | { id: 'settings' }
   | { id: 'about' }
+  | { id: 'profile' }
   | { id: 'songSelect'; focusSongId?: string; notice?: string; toast?: string }
   | { id: 'analyze'; file: File }
   /** `rescan`: scan this stored YouTube song's video again (skips the link step; result merged, edits kept). */
-  | { id: 'youtube'; rescan?: { videoId: string } }
+  | { id: 'youtube'; rescan?: { videoId: string }; mode?: 'quick' | 'full' }
+  /** Stage 4: "Remove guitar" for a file song (stem separation → backing track). */
+  | { id: 'fullscan'; song: SongRecord }
   /**
    * One-time "Upgrading chords…" for an outdated song. `difficulty` set = the player pressed Play
    * (skip = play the old chords); otherwise it came from a re-picked file (`audio`) and returns to the songs.
@@ -56,6 +65,8 @@ export type Screen =
       practice: boolean;
       input: InputMode;
       tutorial?: { buffer: AudioBuffer; achievement: string | null };
+      /** Stage 5: XP / level / achievements from this run (null if progress couldn't be saved). */
+      rewards?: RunOutcome | null;
     };
 
 const MENU_BPM = 100;
@@ -65,7 +76,7 @@ const MENU_BPM = 100;
  * timing clean), adding a song (the analyser is busy), the tutorial (latency calibration) and the
  * editors (they hold a copy of the song record that a background save would race with).
  */
-const QUEUE_PAUSED_ON: ReadonlySet<Screen['id']> = new Set(['play', 'analyze', 'youtube', 'tutorial', 'editor', 'sheet']);
+const QUEUE_PAUSED_ON: ReadonlySet<Screen['id']> = new Set(['play', 'analyze', 'youtube', 'tutorial', 'editor', 'sheet', 'fullscan']);
 
 export function App() {
   const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS);
@@ -80,7 +91,14 @@ export function App() {
       setSettings(s);
     });
     void loadProgress().then(setProgress, () => setProgress(DEFAULT_PROGRESS));
+    void loadPlayerProgress();
   }, []);
+
+  // Stage 5: a measured latency counts for the "Dialled In" achievement (idempotent).
+  const calibrated = settings.calibrated;
+  useEffect(() => {
+    if (calibrated && loaded.current) void emitProgressEvent({ type: 'calibrated' });
+  }, [calibrated]);
 
   // Persist + apply settings.
   useEffect(() => {
@@ -149,8 +167,24 @@ export function App() {
 
   const finish = useCallback(
     async (song: SongRecord, difficulty: Difficulty, r: PlayResult, tutorialBuffer?: AudioBuffer) => {
+      const progressRun = (practice: boolean) =>
+        recordRun({
+          songId: song.id,
+          songTitle: song.title,
+          difficulty,
+          summary: r.summary,
+          practice,
+          input: r.input,
+          minSpeed: r.minSpeed ?? 1,
+          playedSec: r.playedSec ?? 0,
+          tutorial: !!tutorialBuffer,
+          priorBest: song.best,
+          at: Date.now(),
+        }).then((x) => x?.outcome ?? null);
       if (tutorialBuffer) {
         const isNew = await markTutorialDone();
+        void emitProgressEvent({ type: 'tutorial-complete' });
+        const rewards = await progressRun(true);
         go({
           id: 'results',
           song,
@@ -160,6 +194,7 @@ export function App() {
           practice: r.practice,
           input: r.input,
           tutorial: { buffer: tutorialBuffer, achievement: isNew ? ACHIEVEMENT_LABELS['tutorial-complete'] : null },
+          rewards,
         });
         return;
       }
@@ -175,7 +210,8 @@ export function App() {
           at: Date.now(),
         }).catch(() => false);
       }
-      go({ id: 'results', song, difficulty, summary: r.summary, newBest, practice: r.practice, input: r.input });
+      const rewards = await progressRun(r.practice);
+      go({ id: 'results', song, difficulty, summary: r.summary, newBest, practice: r.practice, input: r.input, rewards });
     },
     [go, markTutorialDone],
   );
@@ -192,6 +228,7 @@ export function App() {
           onTutorial={() => toTutorial()}
           highlightTutorial={progress !== null && !progress.tutorialComplete}
           onSettings={() => go({ id: 'settings' })}
+          onProfile={() => go({ id: 'profile' })}
           onAbout={() => go({ id: 'about' })}
           onBack={() => go({ id: 'title' })}
         />
@@ -218,6 +255,9 @@ export function App() {
     case 'about':
       content = <AboutScreen onBack={toMenu} />;
       break;
+    case 'profile':
+      content = <ProfileScreen onBack={toMenu} />;
+      break;
     case 'songSelect':
       content = (
         <SongSelect
@@ -232,6 +272,11 @@ export function App() {
           onRescan={(song) => {
             const videoId = videoIdOfSong(song);
             if (videoId) go({ id: 'youtube', rescan: { videoId } });
+          }}
+          onFullScan={(song) => {
+            const videoId = videoIdOfSong(song);
+            if (videoId) go({ id: 'youtube', rescan: { videoId }, mode: 'full' });
+            else go({ id: 'fullscan', song });
           }}
           toast={screen.toast}
           onBack={toMenu}
@@ -277,6 +322,10 @@ export function App() {
           startTime={screen.startTime}
           start={screen.start}
           onDone={(saved) => {
+            if (saved) {
+              void emitProgressEvent({ type: 'editor-saved' });
+              if (saved.chart.source === 'sheet') void emitProgressEvent({ type: 'sheet-pasted' });
+            }
             if (returnTo) play(saved ?? song, returnTo.difficulty);
             else toSongs(song.id);
           }}
@@ -296,14 +345,38 @@ export function App() {
       break;
     }
     case 'analyze':
-      content = <AnalyzeScreen file={screen.file} onDone={(r) => toSongs(r.songId, r.notice)} onCancel={() => toSongs()} />;
+      content = (
+        <AnalyzeScreen
+          file={screen.file}
+          onDone={(r) => {
+            void emitProgressEvent({ type: 'song-added' });
+            toSongs(r.songId, r.notice);
+          }}
+          onCancel={() => toSongs()}
+          onFullScan={(r) => {
+            void emitProgressEvent({ type: 'song-added' });
+            void getSong(r.songId)
+              .catch(() => undefined)
+              .then((song) => (song ? go({ id: 'fullscan', song }) : toSongs(r.songId, r.notice)));
+          }}
+        />
+      );
       break;
+    case 'fullscan': {
+      const { song } = screen;
+      content = <FullScanScreen song={song} onDone={(id, toast) => toSongs(id, undefined, toast)} onCancel={() => toSongs(song.id)} />;
+      break;
+    }
     case 'youtube':
       content = (
         <YouTubeAddScreen
-          key={screen.rescan?.videoId ?? 'add'}
+          key={`${screen.rescan?.videoId ?? 'add'}:${screen.mode ?? 'quick'}`}
           rescanVideoId={screen.rescan?.videoId}
-          onDone={(songId, notice) => toSongs(songId, notice)}
+          initialMode={screen.mode}
+          onDone={(songId, notice) => {
+            if (!screen.rescan) void emitProgressEvent({ type: 'youtube-added' });
+            toSongs(songId, notice);
+          }}
           onCancel={() => toSongs(screen.rescan ? youTubeSongId(screen.rescan.videoId) : undefined)}
         />
       );
@@ -337,6 +410,7 @@ export function App() {
           practice={screen.practice}
           input={screen.input}
           tutorial={tut ? { achievement: tut.achievement, onContinue: () => toTutorial('done') } : undefined}
+          rewards={screen.rewards ?? null}
           onPlayAgain={() => (tut ? playTutorial(tut.buffer) : play(song, difficulty))}
           onTryLevel={(d) => play(song, d)}
           onSongSelect={() => toSongs(tut ? undefined : song.id)}
@@ -359,6 +433,7 @@ export function App() {
         >
           {content}
         </ErrorBoundary>
+        <UnlockToast suppressed={screen.id === 'play' || screen.id === 'results'} />
       </div>
     </SettingsContext.Provider>
   );

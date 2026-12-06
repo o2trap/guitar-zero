@@ -200,6 +200,31 @@ describe('PlayEngine with a video transport (no lead-in)', () => {
     engine.dispose();
   });
 
+  it('stage 4: exposes and switches the backing track; songs without one report track null', () => {
+    const plain = new FakeTransport();
+    const a = setup(plain);
+    expect(a.engine.practiceState().track).toBeNull();
+    a.engine.setTrack('original'); // no-op
+    expect(a.practice).toHaveLength(0);
+    a.engine.dispose();
+
+    class BackingTransport extends FakeTransport {
+      hasBacking = true;
+      track: 'backing' | 'original' = 'backing';
+      setTrack(tr: 'backing' | 'original') {
+        this.track = tr;
+        this.log.push(`track:${tr}`);
+      }
+    }
+    const t = new BackingTransport();
+    const { engine, practice } = setup(t);
+    expect(engine.practiceState().track).toBe('backing');
+    engine.setTrack('original');
+    expect(t.log).toContain('track:original');
+    expect(practice.at(-1)).toMatchObject({ track: 'original', practice: false });
+    engine.dispose();
+  });
+
   it('snaps practice speed to the transport and shows the real rate', () => {
     const t = new FakeTransport();
     const { engine, practice } = setup(t);

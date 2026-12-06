@@ -88,6 +88,7 @@ export function ShareGuide({
   error,
   busy,
   hearsScan = false,
+  rate = 2,
   onOpenPicker,
   onBack,
 }: {
@@ -95,6 +96,8 @@ export function ShareGuide({
   busy: boolean;
   /** Browser can't mute the tab while it's captured (no suppressLocalAudioPlayback). */
   hearsScan?: boolean;
+  /** Scan speed: 2 (quick scan) or 1 (full scan, stage 4). */
+  rate?: number;
   onOpenPicker: () => void;
   onBack: () => void;
 }) {
@@ -161,7 +164,7 @@ export function ShareGuide({
       )}
       {hearsScan ? (
         <p className="gz-warn gz-small" role="note">
-          You'll hear the video at 2x during the scan — this browser can't mute the tab while it's shared. Keep this tab open until the scan finishes.
+          You'll hear the video{rate === 1 ? '' : ` at ${rate}x`} during the scan — this browser can't mute the tab while it's shared. Keep this tab open until the scan finishes.
         </p>
       ) : (
         !help && <p className="gz-muted gz-small">The tab goes quiet while it's shared — that's normal. Keep this tab open until the scan finishes.</p>

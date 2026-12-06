@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { decodeFile } from '../../audio/decode';
-import type { Difficulty, InputMode, ScoreSummary, SongRecord } from '../../types';
+import { getBacking } from '../../storage/stems';
+import type { Difficulty, InputMode, PlayTrack, ScoreSummary, SongRecord } from '../../types';
 import { Dialog } from '../../ui/Dialog';
 import { HeadphonesGate } from '../../ui/HeadphonesGate';
 import { ScreenShell } from '../../ui/ScreenShell';
@@ -10,11 +11,34 @@ import { micDeps, micErrorCode, micErrorHelp, type MicErrorCode, type MicHandle 
 import { PlaySession, type PlayMedia } from './PlaySession';
 import { RelinkPrompt } from './RelinkPrompt';
 
+/** Backing vs original: remembered for this app session (restarts, other songs). */
+let sessionTrack: PlayTrack = 'backing';
+
+/**
+ * Stage 4: the song's backing track (guitar removed), if it has one. Resolves null when there is
+ * none or it can't be read/decoded (the run then plays the original, as before).
+ */
+async function loadBacking(song: SongRecord, decode: boolean): Promise<{ blob: Blob; buffer: AudioBuffer | null } | null> {
+  if (song.stems?.status !== 'ready') return null;
+  try {
+    const row = await getBacking(song.id);
+    if (!row) return null;
+    return { blob: row.blob, buffer: decode ? await decodeFile(row.blob) : null };
+  } catch (err) {
+    console.warn('Backing track unavailable, playing the original audio', err);
+    return null;
+  }
+}
+
 export interface PlayResult {
   summary: ScoreSummary;
   practice: boolean;
   /** How strums were detected this run (mic = chords were checked). */
   input: InputMode;
+  /** Stage 5: slowest practice speed used (1 = full speed throughout). */
+  minSpeed?: number;
+  /** Stage 5: seconds actually played (pauses and waiting excluded). */
+  playedSec?: number;
 }
 
 /**
@@ -22,6 +46,11 @@ export interface PlayResult {
  * a session. YouTube songs have no stored audio: they play the embed's own
  * sound, so they skip decoding and never show the re-pick prompt. `buffer`
  * (tutorial demo song) skips loading entirely.
+ *
+ * Stage 4: a song with a backing track (`song.stems.status === 'ready'`) plays it: YouTube → the
+ * muted embed follows the backing (SyncedVideoTransport); files → the backing through the same
+ * Web Audio / pitch-preserving path as the original. The pause menu / practice bar switch back to
+ * the original audio.
  *
  * Mic mode (Settings.inputMode): asks for headphones once per app session,
  * then starts the microphone before the run; if the mic fails, offers tap.
@@ -55,10 +84,25 @@ export function PlayScreen({
   const [micError, setMicError] = useState<MicErrorCode | null>(null);
   const micOpts = useRef({ deviceId: settings.micDeviceId, difficulty });
   const videoId = videoIdOfSong(song);
+  const wantsBacking = song.stems?.status === 'ready' && !preloaded;
+  /** undefined = still loading; null = none. */
+  const [backing, setBacking] = useState<{ blob: Blob; buffer: AudioBuffer | null } | null | undefined>(wantsBacking ? undefined : null);
+  useEffect(() => {
+    if (!wantsBacking) return;
+    let cancelled = false;
+    void loadBacking(song, !videoId).then((b) => !cancelled && setBacking(b));
+    return () => {
+      cancelled = true;
+    };
+  }, [song, wantsBacking, videoId]);
   const media = useMemo<PlayMedia | null>(() => {
-    if (videoId) return { kind: 'youtube', videoId };
-    return buffer ? { kind: 'buffer', buffer } : null;
-  }, [videoId, buffer]);
+    if (backing === undefined) return null;
+    if (videoId) return backing ? { kind: 'youtube', videoId, backing: backing.blob } : { kind: 'youtube', videoId };
+    if (!buffer) return null;
+    const blob = audio ?? undefined;
+    return backing?.buffer ? { kind: 'buffer', buffer, blob, backing: { buffer: backing.buffer, blob: backing.blob } } : { kind: 'buffer', buffer, blob };
+  }, [videoId, buffer, backing, audio]);
+  const trackProps = { initialTrack: sessionTrack, onTrackChange: (t: PlayTrack) => (sessionTrack = t) };
 
   useEffect(() => {
     if (!audio || videoId || preloaded) return;
@@ -134,7 +178,7 @@ export function PlayScreen({
   const micPending = inputMode === 'mic' && !mic;
 
   if (media?.kind === 'youtube' && !micPending) {
-    return <PlaySession song={song} difficulty={difficulty} media={media} mic={mic} onFinish={onFinish} onQuit={onQuit} onRestart={onRestart} onFixChords={onFixChords} />;
+    return <PlaySession song={song} difficulty={difficulty} media={media} mic={mic} onFinish={onFinish} onQuit={onQuit} onRestart={onRestart} onFixChords={onFixChords} {...trackProps} />;
   }
   if (!audio && !preloaded && !videoId) return <RelinkPrompt song={song} onLinked={setAudio} onCancel={onQuit} />;
   if (error) {
@@ -152,7 +196,7 @@ export function PlayScreen({
   if (!media || micPending) {
     return (
       <main className="gz-screen gz-loading" aria-busy="true">
-        <p className="gz-heading gz-pulse">{micPending ? 'Starting mic…' : 'Tuning up…'}</p>
+        <p className="gz-heading gz-pulse">{micPending ? 'Starting mic…' : backing === undefined ? 'Loading backing track…' : 'Tuning up…'}</p>
         {micPending && (
           <button className="gz-btn gz-btn--ghost" onClick={onQuit}>
             Back
@@ -161,5 +205,5 @@ export function PlayScreen({
       </main>
     );
   }
-  return <PlaySession song={song} difficulty={difficulty} media={media} mic={mic} onFinish={onFinish} onQuit={onQuit} onRestart={onRestart} onFixChords={onFixChords} />;
+  return <PlaySession song={song} difficulty={difficulty} media={media} mic={mic} onFinish={onFinish} onQuit={onQuit} onRestart={onRestart} onFixChords={onFixChords} {...trackProps} />;
 }

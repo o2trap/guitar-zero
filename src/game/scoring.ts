@@ -33,10 +33,18 @@
  * clean / changes. Overall = 0.6·strum + 0.4·change (just strumAccuracy when the
  * chart has no change targets). Grade and stars come from overall.
  *
- * Zero Mode: the `zeroMeter` (0..1) fills with hits (Perfect +4 %, Good +2 %,
- * clean change +3 %, +5 % bonus every 10 combo) and drops 10 % on a miss /
- * missed change. When full, `activateZero()` turns on Zero Mode for
- * `zeroDurationEvents` registered strums, doubling points while the meter drains.
+ * Zero Mode (stage 5): the `zeroMeter` (0..1) fills with streaks —
+ *   Perfect +4 %, Good +2 %, clean change +3 %,
+ *   +5 % every 10 combo, +5 % every 8 Perfects in a row (Perfect streak),
+ *   and drops 10 % on a miss / missed change. It does not fill while Zero Mode runs.
+ * When full, `activateZero()` (Z key / gamepad Y / tapping the HUD meter) turns on
+ * Zero Mode for `zeroDurationEvents` registered strums (default by level:
+ * beginner 8, advanced 12, pro 16 — beginner strums are sparse), doubling every
+ * point (strum + change bonus) while the meter drains one notch per strum. Misses
+ * don't end it early. The strum that uses the last notch reports `zeroEnded`.
+ * The summary reports `zeroActivations` and `zeroBonus` (the extra points the
+ * doubling earned, i.e. half of what was scored during Zero Mode), plus
+ * `maxCleanStreak` (longest run of clean changes in a row).
  */
 import type { ChangeSummary, Difficulty, Grade, Judgement, ScoreSummary, StrumNote, TimingWindows } from '../types';
 
@@ -176,10 +184,14 @@ export interface RegisterResult {
   zeroActive: boolean;
   /** True if this strum crossed into a higher multiplier (useful for a "combo" sfx). */
   multiplierUp: boolean;
+  /** True if this strum used Zero Mode's last notch (play the "Zero Mode over" cue). */
+  zeroEnded: boolean;
+  /** Extra points Zero Mode added to this strum (0 when inactive). */
+  zeroBonus: number;
 }
 
 export interface ScoreKeeperOptions {
-  /** How many registered strums Zero Mode lasts. Default 16. */
+  /** How many registered strums Zero Mode lasts. Default by level: `ZERO_DURATION`. */
   zeroDurationEvents?: number;
   /** Number of change targets, when the constructor is given a strum COUNT rather than the strums. */
   changeCount?: number;
@@ -192,8 +204,11 @@ const CROWD_MISS_PENALTY: Record<Difficulty, number> = { beginner: 0.05, advance
 const ZERO_GAIN: Record<Judgement, number> = { perfect: 0.04, good: 0.02, miss: 0 };
 const ZERO_CLEAN_CHANGE = 0.03;
 const ZERO_STREAK_BONUS = 0.05; // every 10 combo
+const ZERO_PERFECT_STREAK = 8;
+const ZERO_PERFECT_STREAK_BONUS = 0.05; // every 8 Perfects in a row
 const ZERO_MISS_PENALTY = 0.1;
-const DEFAULT_ZERO_DURATION = 16;
+/** Default Zero Mode length (registered strums) per level. */
+export const ZERO_DURATION: Readonly<Record<Difficulty, number>> = { beginner: 8, advanced: 12, pro: 16 };
 
 const clamp01 = (v: number) => (v < 0 ? 0 : v > 1 ? 1 : v);
 
@@ -220,6 +235,11 @@ export class ScoreKeeper {
   private _crowd = CROWD_START;
   private _zeroMeter = 0;
   private _zeroRemaining = 0;
+  private _zeroActivations = 0;
+  private _zeroBonus = 0;
+  private _perfectStreak = 0;
+  private _cleanStreak = 0;
+  private _maxCleanStreak = 0;
 
   /**
    * @param strums the level's strums (preferred: counts strum and change targets),
@@ -235,7 +255,7 @@ export class ScoreKeeper {
     }
     this.difficulty = difficulty;
     this.windows = windowsFor(difficulty);
-    this.zeroDurationEvents = Math.max(1, Math.floor(opts.zeroDurationEvents ?? DEFAULT_ZERO_DURATION));
+    this.zeroDurationEvents = Math.max(1, Math.floor(opts.zeroDurationEvents ?? ZERO_DURATION[difficulty] ?? ZERO_DURATION.advanced));
   }
 
   get score(): number { return this._score; }
@@ -248,6 +268,12 @@ export class ScoreKeeper {
   /** Registered strums left in the current Zero Mode (0 when inactive). */
   get zeroRemaining(): number { return this._zeroRemaining; }
   get canActivateZero(): boolean { return !this.isZeroActive && this._zeroMeter >= 1; }
+  /** Times Zero Mode was triggered this run. */
+  get zeroActivations(): number { return this._zeroActivations; }
+  /** Extra points earned by Zero Mode's doubling this run. */
+  get zeroBonus(): number { return this._zeroBonus; }
+  /** Longest run of clean chord changes in a row. */
+  get maxCleanStreak(): number { return this._maxCleanStreak; }
   get judgedCount(): number { return this._perfect + this._good + this._miss; }
   get counts(): { perfect: number; good: number; miss: number; cleanChanges: number; missedChanges: number } {
     return {
@@ -284,11 +310,18 @@ export class ScoreKeeper {
     if (j === 'miss') {
       this._miss++;
       this._combo = 0;
+      this._perfectStreak = 0;
       crowdDelta -= missPenalty;
       zeroDelta -= ZERO_MISS_PENALTY;
     } else {
-      if (j === 'perfect') this._perfect++;
-      else this._good++;
+      if (j === 'perfect') {
+        this._perfect++;
+        this._perfectStreak++;
+        if (this._perfectStreak % ZERO_PERFECT_STREAK === 0) zeroDelta += ZERO_PERFECT_STREAK_BONUS;
+      } else {
+        this._good++;
+        this._perfectStreak = 0;
+      }
       this._combo++;
       multiplier = multiplierFor(this._combo);
       strumPoints = BASE_POINTS[j] * multiplier * zeroFactor;
@@ -302,6 +335,8 @@ export class ScoreKeeper {
     // --- change track ---
     if (change === 'clean') {
       this._clean++;
+      this._cleanStreak++;
+      if (this._cleanStreak > this._maxCleanStreak) this._maxCleanStreak = this._cleanStreak;
       // Clean implies timing ≥ Good; bonus follows raw timing (a wrong chord can't be clean).
       const timing = sj.timing === 'miss' ? j : sj.timing;
       changePoints = CHANGE_BONUS[timing] * multiplier * zeroFactor;
@@ -309,6 +344,7 @@ export class ScoreKeeper {
       zeroDelta += ZERO_CLEAN_CHANGE;
     } else if (change === 'missed') {
       this._changesMissed++;
+      this._cleanStreak = 0;
       if (j !== 'miss') {
         // Strum was on time but the change failed (wrong chord): still breaks combo.
         this._combo = 0;
@@ -319,6 +355,8 @@ export class ScoreKeeper {
 
     const points = strumPoints + changePoints;
     this._score += points;
+    const zeroBonus = zeroWasActive ? points / 2 : 0;
+    this._zeroBonus += zeroBonus;
     this._crowd = clamp01(this._crowd + crowdDelta);
     if (zeroWasActive) {
       this._zeroRemaining--;
@@ -349,6 +387,8 @@ export class ScoreKeeper {
       zeroMeter: this._zeroMeter,
       zeroActive: this.isZeroActive,
       multiplierUp: j !== 'miss' && this._combo > 0 && multiplier > prevMult,
+      zeroEnded: zeroWasActive && !this.isZeroActive,
+      zeroBonus,
     };
   }
 
@@ -357,6 +397,7 @@ export class ScoreKeeper {
     if (!this.canActivateZero) return false;
     this._zeroRemaining = this.zeroDurationEvents;
     this._zeroMeter = 1;
+    this._zeroActivations++;
     return true;
   }
 
@@ -390,6 +431,9 @@ export class ScoreKeeper {
       accuracy,
       grade: gradeFor(accuracy),
       stars: starsFor(accuracy),
+      zeroActivations: this._zeroActivations,
+      zeroBonus: this._zeroBonus,
+      maxCleanStreak: this._maxCleanStreak,
     };
   }
 
@@ -406,5 +450,10 @@ export class ScoreKeeper {
     this._crowd = CROWD_START;
     this._zeroMeter = 0;
     this._zeroRemaining = 0;
+    this._zeroActivations = 0;
+    this._zeroBonus = 0;
+    this._perfectStreak = 0;
+    this._cleanStreak = 0;
+    this._maxCleanStreak = 0;
   }
 }

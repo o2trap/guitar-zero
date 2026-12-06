@@ -35,13 +35,17 @@ function render() {
   );
 }
 
-// Dev-only YouTube fakes (`?mock-youtube`). `import.meta.env.DEV` is false in
-// production builds, so this branch and the mock module are dropped entirely.
-const mockYouTube = import.meta.env.DEV ? new URLSearchParams(location.search).get('mock-youtube') : null;
-if (import.meta.env.DEV && mockYouTube !== null) {
-  void import('./screens/youtube/devMock')
-    .then((m) => m.installYouTubeMock(mockYouTube))
-    .catch((err: unknown) => console.error('YouTube mock failed to load', err))
+// Dev-only YouTube / stems fakes (`?mock-youtube`, `?mock-stems`). `import.meta.env.DEV` is false
+// in production builds, so this branch and the mock modules are dropped entirely.
+const devParams = import.meta.env.DEV ? new URLSearchParams(location.search) : null;
+const mockYouTube = devParams?.get('mock-youtube') ?? null;
+const mockStems = devParams?.get('mock-stems') ?? null;
+if (import.meta.env.DEV && (mockYouTube !== null || mockStems !== null)) {
+  void Promise.all([
+    mockYouTube !== null ? import('./screens/youtube/devMock').then((m) => m.installYouTubeMock(mockYouTube)) : null,
+    mockStems !== null ? import('./screens/stems/devStemsMock').then((m) => m.installStemsMock(mockStems)) : null,
+  ])
+    .catch((err: unknown) => console.error('Dev mock failed to load', err))
     .finally(render);
 } else {
   render();
