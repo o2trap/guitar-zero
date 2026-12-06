@@ -1,0 +1,11 @@
+% Hand-written fixture: AAM-style segment table with start, duration and chord name.
+@RELATION segments
+@ATTRIBUTE Start NUMERIC
+@ATTRIBUTE Duration NUMERIC
+@ATTRIBUTE Part {intro,verse}
+@ATTRIBUTE ChordName {C_maj,A_min,F_maj7,G_7}
+@DATA
+0,2,intro,C_maj
+2,1,verse,A_min
+3,0.5,verse,F_maj7
+3.5,0.5,verse,G_7

@@ -1,0 +1,43 @@
+{
+  "_comment": "Hand-written fixture shaped like GET https://zenodo.org/api/records/<id> (legacy layout). Sizes and checksums are made up.",
+  "id": 3371780,
+  "recid": "3371780",
+  "doi": "10.5281/zenodo.3371780",
+  "metadata": {
+    "title": "GuitarSet",
+    "version": "1.1.0",
+    "publication_date": "2019-08-22",
+    "license": { "id": "cc-by-4.0" },
+    "creators": [{ "name": "Xi, Qingyang" }, { "name": "Bittner, Rachel" }]
+  },
+  "files": [
+    {
+      "id": "f1",
+      "key": "audio_mono-mic.zip",
+      "size": 657000000,
+      "checksum": "md5:0123456789abcdef0123456789abcdef",
+      "links": { "self": "https://zenodo.org/api/records/3371780/files/audio_mono-mic.zip/content" }
+    },
+    {
+      "id": "f2",
+      "key": "annotation.zip",
+      "size": 39000000,
+      "checksum": "md5:fedcba9876543210fedcba9876543210",
+      "links": { "self": "https://zenodo.org/api/records/3371780/files/annotation.zip/content" }
+    },
+    {
+      "id": "f3",
+      "key": "audio_mono-pickup_mix.zip",
+      "size": 650000000,
+      "checksum": "md5:00000000000000000000000000000000",
+      "links": { "self": "https://zenodo.org/api/records/3371780/files/audio_mono-pickup_mix.zip/content" }
+    },
+    {
+      "id": "f4",
+      "key": "audio_hex-pickup_debleeded.zip",
+      "size": 2900000000,
+      "checksum": "md5:11111111111111111111111111111111",
+      "links": { "self": "https://zenodo.org/api/records/3371780/files/audio_hex-pickup_debleeded.zip/content" }
+    }
+  ]
+}

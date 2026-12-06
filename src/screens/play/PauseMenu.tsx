@@ -1,9 +1,10 @@
+import type { PlayTrack } from '../../types';
 import { AdjustRow } from '../../ui/AdjustRow';
 import { useMenuNav } from '../../ui/useMenuNav';
 import type { PracticeState } from './engine';
 import { formatRate, stepRate } from './rates';
 
-/** Resume / Restart / Speed / Loop / Quit. Escape or B resumes. */
+/** Resume / Restart / Speed / Loop / [Backing] / [Fix chords] / Quit. Escape or B resumes. */
 export function PauseMenu({
   practice,
   title,
@@ -12,6 +13,8 @@ export function PauseMenu({
   onQuit,
   onSpeed,
   onToggleLoop,
+  onFixChords,
+  onTrack,
 }: {
   practice: PracticeState;
   title: string;
@@ -20,15 +23,24 @@ export function PauseMenu({
   onQuit: () => void;
   onSpeed: (v: number) => void;
   onToggleLoop: () => void;
+  /** Open the chord editor at the current song time (omitted: no such item, e.g. the tutorial). */
+  onFixChords?: () => void;
+  /** Stage 4: switch between the backing track (guitar removed) and the original audio. */
+  onTrack?: (t: PlayTrack) => void;
 }) {
   const hasLoop = practice.loop.a !== null && practice.loop.b !== null;
+  const track = onTrack ? practice.track : null;
+  const toggleTrack = () => track && onTrack?.(track === 'backing' ? 'original' : 'backing');
+  const actions = [onResume, onRestart, () => undefined, onToggleLoop, ...(track ? [toggleTrack] : []), ...(onFixChords ? [onFixChords] : []), onQuit];
+  const fixIndex = track ? 5 : 4;
   const nav = useMenuNav({
-    count: 5,
+    count: actions.length,
     isDisabled: (i) => i === 3 && !hasLoop,
-    onSelect: (i) => [onResume, onRestart, () => undefined, onToggleLoop, onQuit][i](),
+    onSelect: (i) => actions[i](),
     onAdjust: (i, d) => {
       if (i === 2) onSpeed(stepRate(practice.speed, d, practice.rates));
       if (i === 3) onToggleLoop();
+      if (i === 4 && track) toggleTrack();
     },
     onBack: onResume,
   });
@@ -48,7 +60,16 @@ export function PauseMenu({
           <button className="gz-item" {...nav.itemProps(3)}>
             <span className="gz-item__label">Section loop: {hasLoop ? (practice.loop.on ? 'On' : 'Off') : 'set A/B while playing'}</span>
           </button>
-          <button className="gz-item gz-item--secondary" {...nav.itemProps(4)}>
+          {track && (
+            <AdjustRow label="Backing" valueText={track === 'backing' ? 'Guitar removed' : 'Original'} navProps={nav.itemProps(4)} onAdjust={toggleTrack} />
+          )}
+          {onFixChords && (
+            <button className="gz-item" {...nav.itemProps(fixIndex)}>
+              <span className="gz-item__label">Fix chords</span>
+              <span className="gz-item__sub">Opens the editor at this spot · the song restarts after</span>
+            </button>
+          )}
+          <button className="gz-item gz-item--secondary" {...nav.itemProps(actions.length - 1)}>
             <span className="gz-item__label">Quit to song select</span>
           </button>
         </div>

@@ -200,6 +200,31 @@ describe('PlayEngine with a video transport (no lead-in)', () => {
     engine.dispose();
   });
 
+  it('stage 4: exposes and switches the backing track; songs without one report track null', () => {
+    const plain = new FakeTransport();
+    const a = setup(plain);
+    expect(a.engine.practiceState().track).toBeNull();
+    a.engine.setTrack('original'); // no-op
+    expect(a.practice).toHaveLength(0);
+    a.engine.dispose();
+
+    class BackingTransport extends FakeTransport {
+      hasBacking = true;
+      track: 'backing' | 'original' = 'backing';
+      setTrack(tr: 'backing' | 'original') {
+        this.track = tr;
+        this.log.push(`track:${tr}`);
+      }
+    }
+    const t = new BackingTransport();
+    const { engine, practice } = setup(t);
+    expect(engine.practiceState().track).toBe('backing');
+    engine.setTrack('original');
+    expect(t.log).toContain('track:original');
+    expect(practice.at(-1)).toMatchObject({ track: 'original', practice: false });
+    engine.dispose();
+  });
+
   it('snaps practice speed to the transport and shows the real rate', () => {
     const t = new FakeTransport();
     const { engine, practice } = setup(t);
@@ -245,6 +270,82 @@ describe('PlayEngine with a lead-in transport (Web Audio)', () => {
     expect(t.log).toEqual(['play:-3']);
     run(t, 3100, 0.001);
     expect(engine.currentState).toBe('playing');
+    engine.dispose();
+  });
+});
+
+describe('PlayEngine input sources (stage 3)', () => {
+  function setupWithCallouts(t: FakeTransport) {
+    const callouts: { strum: string; change: string | null }[] = [];
+    let summary: import('../../types').ScoreSummary | null = null;
+    const engine = new PlayEngine({
+      transport: t,
+      level,
+      beats: [],
+      bpm: 120,
+      duration: t.duration,
+      canvas: null,
+      root: { style: { setProperty: () => undefined } } as unknown as HTMLElement,
+      colorBlind: false,
+      reducedMotion: true,
+      theme: 'neon',
+      latencyOffsetMs: 0,
+      callbacks: {
+        onState: () => undefined,
+        onHud: () => undefined,
+        onJudgement: (_j, c) => callouts.push(c),
+        onCountdown: () => undefined,
+        onPractice: () => undefined,
+        onFinish: (s) => {
+          summary = s;
+        },
+      },
+    });
+    return { engine, callouts, summary: () => summary };
+  }
+
+  it('passes chordOk from an attached source to the matcher (wrong chord = WRONG CHORD, capped at Good)', () => {
+    const t = new FakeTransport();
+    const { engine, callouts, summary } = setupWithCallouts(t);
+    let emit: ((time: number, ok?: boolean) => void) | null = null;
+    const src = {
+      start() {},
+      stop() {},
+      onStrum(cb: (time: number, ok?: boolean) => void) {
+        emit = cb;
+        return () => {
+          emit = null;
+        };
+      },
+    };
+    const detach = engine.attachInput(src);
+    engine.start();
+    run(t, 3100);
+    emit!(1.0, false); // right on time, wrong chord
+    expect(callouts.at(-1)).toEqual({ strum: 'GOOD', change: 'WRONG CHORD' });
+    emit!(5.02, true);
+    expect(callouts.at(-1)).toEqual({ strum: 'PERFECT', change: 'CLEAN CHANGE!' });
+    detach();
+    expect(emit).toBeNull();
+    t.ended?.();
+    expect(summary()?.changes.chordChecked).toBe(true);
+    engine.dispose();
+  });
+
+  it('exposes an input clock (song time, rate, latency, accepting)', () => {
+    const t = new FakeTransport();
+    const { engine } = setupWithCallouts(t);
+    expect(engine.inputClock.accepting()).toBe(true); // count-in accepts strums
+    engine.start();
+    run(t, 3100);
+    t.time = 4.5;
+    expect(engine.inputClock.songNow()).toBe(4.5);
+    expect(engine.inputClock.rate()).toBe(1);
+    engine.setLatency(-40);
+    expect(engine.inputClock.latencyMs()).toBe(-40);
+    engine.pause();
+    expect(engine.inputClock.accepting()).toBe(false);
+    expect(engine.goodWindow).toBeCloseTo(0.3);
     engine.dispose();
   });
 });

@@ -28,12 +28,15 @@ export interface ParsedChord {
   quality: 'major' | 'minor';
   /** Canonical triad label, e.g. "A#m". */
   label: string;
+  /** Seventh type when the label is exactly a 7 / maj7 / m7 chord ("G7", "Cmaj7", "A:min7"), else null. */
+  seventh: '7' | 'maj7' | 'm7' | null;
 }
 
 /**
  * Parse a chord label. Accepts sharps or flats ("Bb" → "A#"), and quality
  * spellings "m", "min", ":min", "maj", ":maj", plus extensions ("Am7" → minor,
- * "G7" → major, "Bdim" → minor). Returns null for "N" or unparseable input.
+ * "G7" → major, "Bdim" → minor; `seventh` tells 7 / maj7 / m7 apart). Returns null for "N" or
+ * unparseable input. Seventh chords share their triad's colour family.
  */
 export function parseChord(chord: ChordLabel): ParsedChord | null {
   if (!chord) return null;
@@ -52,7 +55,16 @@ export function parseChord(chord: ChordLabel): ParsedChord | null {
     (rest.startsWith('m') && !lower.startsWith('maj')) ||
     rest.startsWith('-');
   const rootName = NOTE_NAMES[pc];
-  return { root: pc, rootName, quality: minor ? 'minor' : 'major', label: rootName + (minor ? 'm' : '') };
+  const q = rest.split('/')[0];
+  const seventh: ParsedChord['seventh'] =
+    q === '7' || q === 'dom7'
+      ? '7'
+      : q === 'maj7' || q === 'M7' || q === 'Δ7'
+        ? 'maj7'
+        : q === 'm7' || q === 'min7' || q === '-7'
+          ? 'm7'
+          : null;
+  return { root: pc, rootName, quality: minor ? 'minor' : 'major', label: rootName + (minor ? 'm' : ''), seventh };
 }
 
 export function chordQuality(chord: ChordLabel): ChordQuality {

@@ -5,7 +5,8 @@
  */
 import type { Intent } from './menuNav';
 
-export type PadIntent = Intent | 'start' | 'special' | 'any';
+/** Menu intents plus face/shoulder buttons screens can use for extra actions (chord editor, song select). */
+export type PadIntent = Intent | 'start' | 'special' | 'alt' | 'lb' | 'rb' | 'lt' | 'rt' | 'any';
 
 export interface PadSnapshot {
   up: boolean;
@@ -17,6 +18,13 @@ export interface PadSnapshot {
   start: boolean;
   /** Y / triangle (top face button). */
   special: boolean;
+  /** X / square (left face button). */
+  alt: boolean;
+  /** Shoulder buttons / triggers. */
+  lb: boolean;
+  rb: boolean;
+  lt: boolean;
+  rt: boolean;
   /** Any button at all is pressed. */
   any: boolean;
 }
@@ -30,6 +38,11 @@ export const EMPTY_PAD: PadSnapshot = {
   back: false,
   start: false,
   special: false,
+  alt: false,
+  lb: false,
+  rb: false,
+  lt: false,
+  rt: false,
   any: false,
 };
 
@@ -53,6 +66,11 @@ export function readPad(gp: PadLike): PadSnapshot {
     back: b(1),
     start: b(9),
     special: b(3),
+    alt: b(2),
+    lb: b(4),
+    rb: b(5),
+    lt: b(6),
+    rt: b(7),
     any: gp.buttons.some((x) => x.pressed),
   };
 }
@@ -93,6 +111,7 @@ export function padEdges(prev: PadSnapshot, cur: PadSnapshot, now: number, rep: 
   if (cur.back && !prev.back) out.push('back');
   if (cur.start && !prev.start) out.push('start');
   if (cur.special && !prev.special) out.push('special');
+  for (const k of ['alt', 'lb', 'rb', 'lt', 'rt'] as const) if (cur[k] && !prev[k]) out.push(k);
   if (cur.any && !prev.any) out.push('any');
   return out;
 }

@@ -1,0 +1,17 @@
+% Hand-written fixture: AAM-style per-beat table with a chord column (one row per beat).
+@RELATION 'Beat info'
+
+@ATTRIBUTE 'Onset Time (s)' NUMERIC
+@ATTRIBUTE 'Bar' NUMERIC
+@ATTRIBUTE 'Beat Position' NUMERIC
+@ATTRIBUTE 'Chord' STRING
+
+@DATA
+0.0,1,1,'C:maj'
+0.5,1,2,'C:maj'
+1.0,1,3,'C:maj'
+1.5,1,4,'C:maj'
+2.0,2,1,'A:min'
+2.5,2,2,'A:min'
+3.0,2,3,'F:maj7'
+3.5,2,4,'G:7'

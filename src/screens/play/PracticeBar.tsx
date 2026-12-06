@@ -1,10 +1,12 @@
+import type { PlayTrack } from '../../types';
 import { formatTime } from '../../ui/format';
 import type { PracticeState } from './engine';
 import { formatRate } from './rates';
 
 /**
- * Compact practice controls: speed 50–100% and an A/B section loop. Web Audio
- * takes any 5% step (slider); YouTube only offers a few rates, so those are
+ * Compact practice controls: speed 50–100%, an A/B section loop and (stage 4,
+ * songs with a backing track) Backing: guitar removed / original. File songs
+ * take any 5% step (slider); YouTube only offers a few rates, so those are
  * buttons showing the real rate.
  */
 export function PracticeBar({
@@ -14,6 +16,7 @@ export function PracticeBar({
   onB,
   onToggleLoop,
   onClear,
+  onTrack,
 }: {
   practice: PracticeState;
   onSpeed: (v: number) => void;
@@ -21,6 +24,7 @@ export function PracticeBar({
   onB: () => void;
   onToggleLoop: () => void;
   onClear: () => void;
+  onTrack?: (t: PlayTrack) => void;
 }) {
   const { speed, loop, rates } = practice;
   const pct = Math.round(speed * 100);
@@ -60,10 +64,20 @@ export function PracticeBar({
       {rates && rates.length <= 1 && <p className="gz-practice__note">This video only plays at normal speed.</p>}
       {speed < 1 &&
         (practice.pitchPreserved ? (
-          <p className="gz-practice__note">YouTube keeps the original pitch at slower speeds.</p>
+          <p className="gz-practice__note">{rates && !practice.track ? 'YouTube keeps' : 'Slower speeds keep'} the original pitch.</p>
         ) : (
-          <p className="gz-practice__note">Slower speeds also lower the pitch for now — pitch-preserving practice is coming.</p>
+          <p className="gz-practice__note">This browser can't keep the pitch at slower speeds, so it drops a little.</p>
         ))}
+      {practice.track && onTrack && (
+        <div className="gz-practice__track" role="radiogroup" aria-label="Backing">
+          <span>Backing</span>
+          {(['backing', 'original'] as const).map((t) => (
+            <button key={t} type="button" role="radio" aria-checked={practice.track === t} tabIndex={-1} className={`gz-chip ${practice.track === t ? 'is-on' : ''}`} onClick={() => onTrack(t)}>
+              {t === 'backing' ? 'Guitar removed' : 'Original'}
+            </button>
+          ))}
+        </div>
+      )}
       <div className="gz-practice__loop">
         <button type="button" tabIndex={-1} className="gz-chip" onClick={onA}>
           A {loop.a !== null ? formatTime(loop.a) : '—'}
@@ -78,7 +92,7 @@ export function PracticeBar({
           Clear
         </button>
       </div>
-      <p className="gz-practice__keys gz-only-keys">[ ] speed · 1 set A · 2 set B · L loop</p>
+      <p className="gz-practice__keys gz-only-keys">[ ] speed · 1 set A · 2 set B · L loop{practice.track ? ' · B backing' : ''}</p>
       {practice.practice && <p className="gz-practice__note">Practice run — best scores aren't saved.</p>}
     </div>
   );

@@ -15,9 +15,14 @@
  *   &mock-fast=8                 → scan runs 8x faster than real time
  *   &mock-hold=0.42              → scan progress stops at 42% (screenshots)
  *   &mock-ad=20                  → play mode: an "ad" stalls the video at 20 s for 4 s
+ *
+ * Stage 4: the scan also runs as the 1x capture of a FULL scan (`options.targetRate: 1`); it then
+ * hands a synthetic capture (with an "ad" gap) to `options.onCaptured`. Combine with `&mock-stems`
+ * (src/screens/stems/devStemsMock.ts) for the separation side.
  */
 import { buildAllLevels } from '../../analysis/difficulty';
 import type { BeatInfo, Chart, ChordEvent } from '../../types';
+import { TimeMap, type CapturedAudio } from '../../youtube/timeMap';
 import { withStallDetection, YT_STATE } from '../play/transport';
 import { setYouTubeDeps, type Capture, type Player, type ScanProgress } from './ytBridge';
 
@@ -180,6 +185,39 @@ function mockChart(duration: number): Chart {
   return { chords, beat, duration, levels: buildAllLevels(chords, beat, duration), version: 1 };
 }
 
+/**
+ * A fake 1x capture of the mock song: a soft chord pad following the mock chart, at 22.05 kHz,
+ * with the "ad" range (where the scan skipped audio) missing from the time map.
+ */
+function mockCapture(duration: number, gap: [number, number]): CapturedAudio {
+  const sr = 22050;
+  const chart = mockChart(duration);
+  const freqs: Record<string, number[]> = { C: [261.6, 329.6, 392], G: [196, 246.9, 293.7], Am: [220, 261.6, 329.6], F: [174.6, 220, 261.6] };
+  const piece = (from: number, to: number) => {
+    const n = Math.round((to - from) * sr);
+    const x = new Float32Array(n);
+    for (let i = 0; i < n; i++) {
+      const t = from + i / sr;
+      const ev = chart.chords.find((c) => t >= c.time && t < c.time + c.duration);
+      const fs = ev ? freqs[ev.chord] ?? [] : [];
+      let v = 0;
+      for (const f of fs) v += Math.sin(2 * Math.PI * f * t);
+      x[i] = 0.06 * v;
+    }
+    return x;
+  };
+  const a = piece(0, gap[0]);
+  const b = piece(gap[1], duration);
+  const samples = new Float32Array(a.length + b.length);
+  samples.set(a);
+  samples.set(b, a.length);
+  const map = new TimeMap([
+    { captureStart: 0, duration: a.length / sr, songStart: 0, rate: 1 },
+    { captureStart: a.length / sr, duration: b.length / sr, songStart: gap[1], rate: 1 },
+  ]);
+  return { samples, sampleRate: sr, map };
+}
+
 function captureError(code: string): Error {
   return Object.assign(new Error(`mock capture error: ${code}`), { name: 'CaptureError', code });
 }
@@ -261,14 +299,15 @@ export function installYouTubeMock(mode: string): void {
       return new Promise<Capture>((r) => setTimeout(() => r(cap as unknown as Capture), 400));
     },
 
-    runQuickScan: (player, _capture, onProgress, signal) =>
+    runQuickScan: (player, _capture, onProgress, signal, options) =>
       new Promise<Chart>((resolve, reject) => {
         const p = players.get(player as unknown as object);
         if (!p) return reject(new Error('mock: unknown player'));
         const hold = Number(q('mock-hold'));
+        const rate = options?.targetRate === 1 ? 1 : 2;
         p.speedup = num('mock-fast', 1);
         p.seekTo(0);
-        p.setPlaybackRate(2);
+        p.setPlaybackRate(rate);
         p.ad = { at: MOCK_DURATION * 0.3, real: 1.5 / p.speedup, until: 0 };
         p.playVideo();
         let analysingSince = 0;
@@ -287,11 +326,13 @@ export function installYouTubeMock(mode: string): void {
             if (performance.now() - analysingSince > 1500) {
               window.clearInterval(timer);
               p.speedup = 1;
+              const adAt = MOCK_DURATION * 0.3;
+              options?.onCaptured?.(mockCapture(MOCK_DURATION, [adAt - 0.6, adAt + 0.2]));
               resolve(mockChart(MOCK_DURATION));
               return;
             }
           }
-          onProgress({ phase, songTime, duration: MOCK_DURATION, coverage: Math.min(1, songTime / MOCK_DURATION), rate: 2, analysis: phase === 'analysing' ? Math.min(1, (performance.now() - analysingSince) / 1500) : undefined });
+          onProgress({ phase, songTime, duration: MOCK_DURATION, coverage: Math.min(1, songTime / MOCK_DURATION), rate, analysis: phase === 'analysing' ? Math.min(1, (performance.now() - analysingSince) / 1500) : undefined });
         }, 100);
         signal?.addEventListener('abort', () => {
           window.clearInterval(timer);

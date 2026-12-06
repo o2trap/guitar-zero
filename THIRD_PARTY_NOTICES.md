@@ -15,6 +15,7 @@ Checked against `node_modules/*/package.json` and LICENSE files. Run `npm run li
 | idb | 8.0.4 | ISC | Jake Archibald | https://github.com/jakearchibald/idb |
 | @fontsource/orbitron | 5.3.0 | OFL-1.1 (font) | The Orbitron Project Authors | https://github.com/theleagueof/orbitron |
 | @fontsource/exo-2 | 5.3.0 | OFL-1.1 (font) | The Exo 2 Project Authors | https://github.com/googlefonts/Exo-2.0 |
+| onnxruntime-web | 1.31.1 | MIT | Microsoft Corporation | https://github.com/microsoft/onnxruntime |
 
 ### Transitive runtime dependencies
 
@@ -25,6 +26,14 @@ Checked against `node_modules/*/package.json` and LICENSE files. Run `npm run li
 | js-tokens | 4.0.0 | MIT | loose-envify | https://github.com/lydell/js-tokens |
 | node-wav | 0.0.2 | MIT (per package.json; no LICENSE file shipped) | essentia.js (Node entry point only) | https://github.com/andreasgal/node-wav |
 | tslib (inlined) | n/a | Apache-2.0 | embedded in essentia.js dist files | https://github.com/microsoft/tslib |
+| onnxruntime-common | 1.31.1 | MIT | onnxruntime-web | https://github.com/microsoft/onnxruntime |
+| flatbuffers | 25.9.23 | Apache-2.0 | onnxruntime-web | https://github.com/google/flatbuffers |
+| guid-typescript | 1.0.9 | ISC | onnxruntime-web | https://github.com/NicolasDeveloper/guid-typescript |
+| long | 5.3.2 | Apache-2.0 | onnxruntime-web | https://github.com/dcodeIO/long.js |
+| platform | 1.3.6 | MIT | onnxruntime-web | https://github.com/bestiejs/platform.js |
+| protobufjs (+ @protobufjs/*) | 7.6.6 | BSD-3-Clause | onnxruntime-web | https://github.com/protobufjs/protobuf.js |
+
+`onnxruntime-web` ships its WebAssembly runtime (`ort-wasm-simd-threaded.jsep.wasm`, ~29 MB), which the build copies into `dist/assets/` and serves from the app's own origin. It is only fetched when the user runs stem separation.
 
 ### Fonts
 
@@ -45,6 +54,17 @@ All sound effects (clicks, hits, misses, countdown, combo) are synthesised at ru
 
 Audio used in tests is synthesised at test time (oscillators, generated chords and click tracks). No recordings are committed. Any future non-synthesised fixture must be self-made or CC-licensed and listed here with attribution.
 
+## Benchmark datasets (used only by the CI benchmark, not shipped)
+
+The real-audio chord benchmark (`scripts/benchmark/`, `.github/workflows/benchmark.yml`, see [docs/BENCHMARK.md](docs/BENCHMARK.md)) downloads these datasets from Zenodo at run time to measure the analyser. They are not committed, bundled or distributed with Guitar Zero, and the app never fetches them. The benchmark checks each record's licence through the Zenodo API before using it. Reports (job summary, JSON artifact) credit the dataset and may include reference chord labels derived from it, under the same licence.
+
+| Dataset | Licence | Creators / citation | Source |
+|---|---|---|---|
+| GuitarSet | CC BY 4.0 | Q. Xi, R. M. Bittner, J. Pauwels, X. Ye, J. P. Bello, "GuitarSet: A Dataset for Guitar Transcription", ISMIR 2018 | https://zenodo.org/records/3371780 |
+| AAM: Artificial Audio Multitracks | CC BY 4.0 | F. Ostermann, I. Vatolkin, M. Ebeling, "AAM: a dataset of Artificial Audio Multitracks for diverse music information retrieval tasks", EURASIP J. Audio, Speech, and Music Processing, 2023 | https://zenodo.org/records/5794629 |
+
+The tiny JAMS and Zenodo-record files in `scripts/benchmark/fixtures/` are hand-written test fixtures, not dataset content.
+
 ## Third-party services (not bundled)
 
 | Service | Used for | Terms |
@@ -54,10 +74,11 @@ Audio used in tests is synthesised at test time (oscillators, generated chords a
 
 Guitar Zero never downloads or fetches YouTube audio or video. The quick scan analyses the audio of the user's own tab, captured with `getDisplayMedia` after the user explicitly shares it; only the resulting chord chart is stored.
 
-## Planned (not yet included)
+## Downloaded at run time by the user's browser (not shipped)
 
 | Component | Licence | Status |
 |---|---|---|
-| ONNX Runtime Web (`onnxruntime-web`) | MIT | Planned for stage 4. https://github.com/microsoft/onnxruntime |
-| Demucs (code) | MIT | Planned for stage 4. https://github.com/facebookresearch/demucs |
-| Demucs `htdemucs_6s` pretrained weights | **Unverified**: no explicit licence grant found | **Not shipped.** Will only be loaded from a user-visible source once the licence is clarified. |
+| Demucs `htdemucs_6s` pretrained weights (Meta AI), ONNX conversion `htdemucs_6s.onnx` (~285 MB) | **Unverified**: the Demucs code is MIT and the Hugging Face repositories are tagged MIT, but Meta published the trained weights without an explicit licence grant | **Not shipped.** Not in this repository or in `dist/`. Downloaded by the user's browser, after an in-app notice (size, source, licence status), from https://huggingface.co/kramp/htdemucs-6s-webgpu-onnx (revision `0c850a01007f48d94900b21b49a0d0ae1a17239f`; a constant-folded copy of https://huggingface.co/StemSplitio/htdemucs-6s-onnx), and stored only on the user's device. Licence of the weights unverified; the maintainer accepted the risk (2026-11-30). |
+| Demucs (code, architecture) | MIT | Not included as code: only the exported model graph above is used. https://github.com/facebookresearch/demucs |
+
+Used only by CI (`.github/workflows/stems-smoke.yml`), never shipped: `onnxruntime-node` (MIT, installed without saving), `puppeteer-core` (Apache-2.0, installed without saving), and the Python `demucs-onnx` (MIT) reference implementation.
